@@ -521,7 +521,10 @@ export async function generateSlideVoiceover(
     });
 
     if (!res.ok) {
-      let errMsg = `Gemini audio service returned HTTP ${res.status}.`;
+      let errMsg =
+        res.status === 404
+          ? 'Voice API route (/api/gemini/voiceover) not found (404). Redeploy with the /api serverless functions enabled.'
+          : `Gemini audio service returned HTTP ${res.status}.`;
       let rateLimited = res.status === 429;
       let retryAfterSeconds: number | undefined;
       try {
