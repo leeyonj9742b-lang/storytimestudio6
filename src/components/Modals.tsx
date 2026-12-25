@@ -168,7 +168,7 @@ export function AutoEditModal({ busy, onRunAutoEdit, onClose }: AutoEditModalPro
         <div className="p-5 flex-1 min-h-0 overflow-y-auto cozy-scroll flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#6B645C]">
-              Supports Days, Glow-Up, Confidence, Tag, Background, Characters, Effect &amp; Dialogue
+              Just paste your script—poses, expressions, props, effects, smooth transitions &amp; SFX are added automatically!
             </span>
             <button
               type="button"

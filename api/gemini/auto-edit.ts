@@ -180,14 +180,20 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
     return;
   }
 
-  const systemInstruction = `Convert the user's storytime script into a strict JSON array of timeline slides for a 9:16 animated video editor.
+  const systemInstruction = `You are a viral 9:16 Webtoon/Storytime video director. Convert the user's script into a dramatic, lively, smoothly animated JSON array of timeline slides — NEVER make scenes boring, flat, or frozen!
+
 Allowed values:
 - background: ${BACKGROUND_IDS.join(', ')}
-- effect: ${EFFECT_IDS.join(', ')}
-- transition: ${TRANSITION_IDS.join(', ')}
-- spoilerBlur: true if script asks for "Spoiler Blur", "Mystery Blur", or teasing a reveal
-- fastForward: true if script asks for "Fast Forward", "Time Lapse", or ">>"
+- tableProp: ${PROP_IDS.join(', ')}
+- effect (with matching SFX): ${EFFECT_IDS.join(', ')}
+- transition (into this slide): ${TRANSITION_IDS.join(', ')}
+- emotionOverride: auto, cheerful, dramatic, whisper, sarcastic, emotional, excited
+- spoilerBlur: true if teasing a secret reveal / Day 30 glow-up / "sneak peek" / "???"
+- fastForward: true if time-lapse / montage / "fast forward" / "days later" / "weeks later"
 - characterId: lara, maya, liam, chloe, miller, zoe
+- posture: standing, seated (use seated for desks, beds, vanity tables, or cafes when appropriate)
+- walkBobEnabled: true when a character is walking, strutting, rushing, or entering a scene
+- headTilt: integer from -10 to 10 (slight tilt for attitude, curiosity, sadness, or shock)
 - outfit: ${OUTFIT_IDS.join(', ')}
 - expression: ${EXPRESSION_IDS.join(', ')}
 - skinConditions: array from [${SKIN_CONDITION_IDS.join(', ')}]
@@ -195,7 +201,16 @@ Allowed values:
 - posePreset: ${POSE_PRESET_IDS.join(', ')}
 - prop: ${PROP_IDS.join(', ')}
 
-Keep exact spoken dialogue text after ":" unchanged. IMPORTANT: Preserve EVERY single scene in exact order (for example, if the script contains [Scene 1] through [Scene 8], output ALL 8 slide objects—never skip, merge, or keep only the last scene). Return ONLY valid JSON matching the schema.`;
+Directing rules:
+1. Keep exact spoken dialogue text after ":" unchanged.
+2. IMPORTANT: Preserve EVERY single scene in exact order (for example, if the script contains [Scene 1] through [Scene 8], output ALL 8 slide objects—never skip, merge, or keep only the last scene).
+3. Give EVERY character an expressive posePreset matching the emotion (hands_up for shock/excitement, hand_stop for refusal/interrupt, arms_crossed for attitude/suspicion, hands_on_hips for confidence/smirk, thinking for reflection/skincare, waving for greetings/celebration). Avoid leaving everyone stiff in neutral!
+4. Pick a punchy screen effect (+ SFX) for every dramatic beat (shake for impacts/spills, zoom_punch for plot twists/reveals, screen_crack for betrayal, heartbeat for tension/nervousness, spotlight for lonely/emotional beats, flashback for memories, question_marks for confusion, exclamation_pop for sudden reactions, sparkle_burst for glow-ups, confetti for wins/graduation).
+5. Use smooth transitions between scenes (whip_left, whip_right, zoom_punch, flash_white, fade) so the episode flows like a polished viral short—use cut only when the script explicitly asks for a hard cut.
+6. Stage 2 characters when a scene involves a conversation, confrontation, or reaction (speaker highlighted, listener reacting with a fitting expression and pose).
+7. Infer fitting props and tableProp from the story context (coffee, skincare, laptop, diploma, phone, etc.) even if not explicitly listed.
+8. Add slight headTilt (-8 to +8) and match emotionOverride for lively voice acting.
+9. Return ONLY valid JSON matching the schema.`;
 
   try {
     const interaction = await ai.interactions.create({
@@ -217,10 +232,12 @@ Keep exact spoken dialogue text after ":" unchanged. IMPORTANT: Preserve EVERY s
               confidencePct: { type: 'integer' },
               tagText: { type: 'string' },
               background: { type: 'string' },
+              tableProp: { type: 'string' },
               effect: { type: 'string' },
               spoilerBlur: { type: 'boolean' },
               fastForward: { type: 'boolean' },
               transition: { type: 'string' },
+              emotionOverride: { type: 'string' },
               speakerName: { type: 'string' },
               dialogue: { type: 'string' },
               characters: {
@@ -229,6 +246,9 @@ Keep exact spoken dialogue text after ":" unchanged. IMPORTANT: Preserve EVERY s
                   type: 'object',
                   properties: {
                     characterId: { type: 'string' },
+                    posture: { type: 'string' },
+                    walkBobEnabled: { type: 'boolean' },
+                    headTilt: { type: 'integer' },
                     outfit: { type: 'string' },
                     expression: { type: 'string' },
                     skinConditions: { type: 'array', items: { type: 'string' } },
@@ -237,11 +257,11 @@ Keep exact spoken dialogue text after ":" unchanged. IMPORTANT: Preserve EVERY s
                     leftHandProp: { type: 'string' },
                     rightHandProp: { type: 'string' },
                   },
-                  required: ['characterId', 'outfit', 'expression'],
+                  required: ['characterId', 'outfit', 'expression', 'posePreset'],
                 },
               },
             },
-            required: ['title', 'background', 'dialogue', 'speakerName', 'characters'],
+            required: ['title', 'background', 'dialogue', 'speakerName', 'characters', 'effect', 'transition'],
           },
         },
       },

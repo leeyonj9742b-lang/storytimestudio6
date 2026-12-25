@@ -176,34 +176,46 @@ function resolveRigAngles(slot: CharacterSlot, time: number, isTalking: boolean)
   const walkCycle = isWalking ? Math.sin(walkPhase) : 0;
   const walkCycleOpp = isWalking ? Math.sin(walkPhase + Math.PI) : 0;
   const walkBounce = isWalking ? Math.abs(Math.sin(walkPhase)) * 12 : 0;
-  const breath = Math.sin(time * 2.5 + slot.x * 4) * 2.4;
-
-  // Arms
-  const talkL = isTalking ? Math.sin(time * 8.6 + 0.6) * 10 : 0;
-  const talkR = isTalking ? Math.sin(time * 10.2) * 14 : 0;
+  const breath = Math.sin(time * 2.6 + slot.x * 4) * 3.8;
+  const idleDrift = Math.cos(time * 1.9 + slot.x * 3) * 2.8;
+  // Lively talking hand gestures so speakers feel fluid & expressive
+  const talkL = isTalking ? Math.sin(time * 7.8 + 0.6) * 14 : 0;
+  const talkR = isTalking ? Math.sin(time * 9.2) * 18 : 0;
 
   let leftShoulder =
     armBase.leftShoulder +
     breath +
-    talkL * 0.55 +
-    (isWalking && !slot.useManualArmFK ? walkCycleOpp * 14 : 0);
-  let leftElbow = armBase.leftElbow + (isTalking ? Math.sin(time * 8.6) * 8 : 0);
+    talkL * 0.65 +
+    (isWalking && !slot.useManualArmFK ? walkCycleOpp * 16 : 0);
+  let leftElbow =
+    armBase.leftElbow + idleDrift + (isTalking ? Math.sin(time * 7.8) * 12 : 0);
   let rightShoulder =
     armBase.rightShoulder +
     breath +
-    talkR * 0.75 +
-    (isWalking && !slot.useManualArmFK ? walkCycle * 14 : 0);
-  let rightElbow = armBase.rightElbow + (isTalking ? Math.cos(time * 10.2) * 10 : 0);
+    talkR * 0.8 +
+    (isWalking && !slot.useManualArmFK ? walkCycle * 16 : 0);
+  let rightElbow =
+    armBase.rightElbow - idleDrift + (isTalking ? Math.cos(time * 9.2) * 14 : 0);
 
   if (!slot.useManualArmFK) {
     if (slot.posePreset === 'waving') {
-      rightElbow += Math.sin(time * 7.5) * 18;
-      rightShoulder += Math.sin(time * 7.5) * 4;
+      rightElbow += Math.sin(time * 7.5) * 22;
+      rightShoulder += Math.sin(time * 7.5) * 5;
     } else if (slot.posePreset === 'hands_up') {
-      leftShoulder += Math.sin(time * 8) * 6;
-      rightShoulder += Math.cos(time * 8) * 6;
+      leftShoulder += Math.sin(time * 7.2) * 8;
+      rightShoulder += Math.cos(time * 7.2) * 8;
     } else if (slot.posePreset === 'thinking') {
-      rightElbow += Math.sin(time * 3.5) * 4;
+      rightElbow += Math.sin(time * 3.4) * 6;
+      leftShoulder += Math.sin(time * 2.2) * 3;
+    } else if (slot.posePreset === 'hand_stop') {
+      rightShoulder += Math.sin(time * 5.0) * 5;
+      rightElbow += Math.cos(time * 5.0) * 6;
+    } else if (slot.posePreset === 'hands_on_hips') {
+      leftElbow += Math.sin(time * 2.8) * 4;
+      rightElbow += Math.cos(time * 2.8) * 4;
+    } else if (slot.posePreset === 'arms_crossed') {
+      leftShoulder += Math.sin(time * 2.4) * 2.5;
+      rightShoulder -= Math.sin(time * 2.4) * 2.5;
     }
   }
 
@@ -213,11 +225,11 @@ function resolveRigAngles(slot: CharacterSlot, time: number, isTalking: boolean)
     rightShoulder,
     rightElbow,
     isWalking,
-    leftStepLift: isWalking ? Math.max(0, Math.sin(walkPhase)) * 26 : 0,
-    rightStepLift: isWalking ? Math.max(0, Math.sin(walkPhase + Math.PI)) * 26 : 0,
-    walkSway: isWalking ? Math.sin(walkPhase) * 4 : 0,
+    leftStepLift: isWalking ? Math.max(0, Math.sin(walkPhase)) * 28 : 0,
+    rightStepLift: isWalking ? Math.max(0, Math.sin(walkPhase + Math.PI)) * 28 : 0,
+    walkSway: (isWalking ? Math.sin(walkPhase) * 6 : 0) + (isTalking ? Math.sin(time * 3.8) * 2.5 : Math.sin(time * 1.4 + slot.x * 2) * 1.5),
     walkBob: walkBounce,
-    idleBob: Math.sin(time * 2.5 + slot.x * 5) * 3.5,
+    idleBob: Math.sin(time * 2.6 + slot.x * 5) * 5.2,
   };
 }
 

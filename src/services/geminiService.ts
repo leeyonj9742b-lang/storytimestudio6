@@ -3,6 +3,7 @@ import type {
   CaptionStyleId,
   CharacterId,
   CharacterSlot,
+  EmotionOverrideId,
   ExpressionId,
   FacialOverlayId,
   OutfitId,
@@ -18,6 +19,7 @@ import {
   BACKGROUND_OPTIONS,
   createDefaultOverlayState,
   EFFECT_OPTIONS,
+  EMOTION_OPTIONS,
   EXPRESSION_OPTIONS,
   FACIAL_OVERLAY_OPTIONS,
   OUTFIT_OPTIONS,
@@ -73,12 +75,16 @@ function matchOutfit(text: string): OutfitId {
 
 function matchExpression(text: string): ExpressionId {
   const lower = text.toLowerCase();
-  if (/shock|gasp|surpris|wow/.test(lower)) return 'shocked';
-  if (/suspicious|side-eye|side eye|doubt/.test(lower)) return 'suspicious';
-  if (/annoy|mad|angry|frustrat/.test(lower)) return 'annoyed';
-  if (/think|wonder|hmm/.test(lower)) return 'thinking';
-  if (/sad|cry|tear|upset/.test(lower)) return 'sad';
-  if (/smirk|smug|sassy/.test(lower)) return 'smirk';
+  if (/shock|gasp|surpris|wow|omg|\?!|wait what|no way|caught|reveal/.test(lower)) return 'shocked';
+  if (/smirk|smug|sassy|oops|good thing|funny how|watch this|glow up|obviously/.test(lower)) {
+    return 'smirk';
+  }
+  if (/\b(annoy|annoyed|mad|angry|frustrat|fake|lie|lied|betray|betrayed|cheat|cheated|stolen|never forgive)\b/.test(lower)) {
+    return 'annoyed';
+  }
+  if (/suspicious|side-eye|side eye|doubt|secret|\?\?\?/.test(lower)) return 'suspicious';
+  if (/sad|cry|tear|upset|alone|lonely|nobody|hurt|heartbreak|sorry/.test(lower)) return 'sad';
+  if (/think|wonder|hmm|remember|reset|plan|promise|last year|before/.test(lower)) return 'thinking';
   return 'happy';
 }
 
@@ -219,8 +225,195 @@ function splitScriptIntoSceneBlocks(rawScript: string): string[] {
     .filter(Boolean);
 }
 
+function inferDramaticPose(
+  expression: ExpressionId,
+  text: string,
+  isSpeaker: boolean,
+  idx: number
+): PosePresetId {
+  const lower = text.toLowerCase();
+  if (/\b(stop|no way|hold on|back off|don't touch|never)\b/.test(lower)) return 'hand_stop';
+  if (/\b(hey|hi|hello|bye|welcome|thank|see ya)\b/.test(lower)) return 'waving';
+  if (/\b(think|wonder|hmm|maybe|plan|reset|remember|promise)\b/.test(lower)) return 'thinking';
+  if (/\b(omg|what\?|shock|no!|yay|finally|we did|won|surprise|gasp)\b/.test(lower)) {
+    return 'hands_up';
+  }
+  if (/\b(oops|sorry|please|funny|obviously|cute|sure)\b/.test(lower) && expression === 'smirk') {
+    return 'hands_on_hips';
+  }
+
+  if (expression === 'shocked') return 'hands_up';
+  if (expression === 'smirk') return 'hands_on_hips';
+  if (expression === 'annoyed') return isSpeaker ? 'hand_stop' : 'arms_crossed';
+  if (expression === 'suspicious') return 'arms_crossed';
+  if (expression === 'thinking') return 'thinking';
+  if (expression === 'sad') return isSpeaker ? 'hands_up' : 'arms_crossed';
+
+  const happyCycle: PosePresetId[] = ['waving', 'hands_on_hips', 'hands_up'];
+  return happyCycle[idx % happyCycle.length];
+}
+
+function inferHeadTilt(expression: ExpressionId, isSpeaker: boolean): number {
+  const sign = isSpeaker ? 1 : -1;
+  switch (expression) {
+    case 'smirk':
+      return 6 * sign;
+    case 'thinking':
+      return 7;
+    case 'suspicious':
+      return -6 * sign;
+    case 'shocked':
+      return -4;
+    case 'sad':
+      return -7;
+    case 'annoyed':
+      return -5 * sign;
+    case 'happy':
+    default:
+      return 4 * sign;
+  }
+}
+
+function inferPosture(text: string, bg: BackgroundId): 'standing' | 'seated' {
+  const lower = text.toLowerCase();
+  if (/\b(walk|walking|strut|run|running|rush|hallway|enter|leaving|step)\b/.test(lower)) {
+    return 'standing';
+  }
+  if (/\b(sit|sitting|seated|sat down|desk|chair|couch|bed|table|mirror|vanity)\b/.test(lower)) {
+    return bg === 'grad_stage' ? 'standing' : 'seated';
+  }
+  if (bg === 'vanity_table') return 'seated';
+  return 'standing';
+}
+
+function inferWalkBob(text: string, bg: BackgroundId, posture: 'standing' | 'seated'): boolean {
+  if (posture === 'seated') return false;
+  const lower = text.toLowerCase();
+  if (/\b(walk|walking|strut|run|running|rush|stroll|entering|leaving|arrived|march)\b/.test(lower)) {
+    return true;
+  }
+  return bg === 'hallway' && !/\b(stop|stand|freeze|wait)\b/.test(lower);
+}
+
+function inferDramaticEffect(
+  text: string,
+  expression: ExpressionId,
+  idx: number,
+  total: number
+): ScreenEffectId {
+  const lower = text.toLowerCase();
+  if (/\b(betray|cheat|lied|fake|ruined|stolen|shatter|break|heartbreak|never forgive)\b/.test(lower)) {
+    return 'screen_crack';
+  }
+  if (/\b(spill|spilled|oops|crash|slam|dropped|disaster|explode|yell|scream)\b/.test(lower)) {
+    return 'shake';
+  }
+  if (/\b(twist|reveal|omg|caught|secret|wait[—\-]|suddenly|truth|expose)\b/.test(lower) || lower.includes('?!')) {
+    return 'zoom_punch';
+  }
+  if (/\b(heart|crush|nervous|blush|gasp|anxious|butterflies|beat|scared)\b/.test(lower)) {
+    return 'heartbeat';
+  }
+  if (/\b(flashback|remember|used to|before|back then|ago|memory|last year)\b/.test(lower)) {
+    return 'flashback';
+  }
+  if (/\b(alone|midnight|lonely|cry|crying|quiet|dark|empty|hurt)\b/.test(lower)) {
+    return 'spotlight';
+  }
+  if (/\?\?|confused|why|how could|who did|wait what/.test(lower)) {
+    return 'question_marks';
+  }
+  if (/\b(grad|graduation|diploma|100%|won|winner|party|celebrate|best .* ever|finally made it)\b/.test(lower)) {
+    return 'confetti';
+  }
+  if (/\b(glow|glowing|sparkle|pretty|stunning|gorgeous|skincare|shine|slay|reset|ready)\b/.test(lower)) {
+    return 'sparkle_burst';
+  }
+  if (lower.includes('!')) return 'exclamation_pop';
+
+  if (expression === 'shocked') return 'zoom_punch';
+  if (expression === 'sad') return 'spotlight';
+  if (expression === 'annoyed') return 'shake';
+  if (expression === 'smirk') return 'sparkle_burst';
+  if (expression === 'thinking') return 'question_marks';
+  if (expression === 'suspicious') return 'heartbeat';
+  if (idx === total - 1 && total >= 3) return 'confetti';
+  return idx === 0 ? 'zoom_punch' : 'sparkle_burst';
+}
+
+function inferSmoothTransition(
+  effect: ScreenEffectId,
+  expression: ExpressionId,
+  idx: number
+): TransitionId {
+  if (idx === 0) return 'fade';
+  if (effect === 'flashback' || effect === 'spotlight' || expression === 'sad') return 'fade';
+  if (effect === 'screen_crack' || effect === 'zoom_punch' || expression === 'shocked') {
+    return 'zoom_punch';
+  }
+  if (effect === 'confetti' || effect === 'sparkle_burst') return 'flash_white';
+  return idx % 2 === 1 ? 'whip_left' : 'whip_right';
+}
+
+function inferEmotionOverride(
+  expression: ExpressionId,
+  dialogue: string
+): EmotionOverrideId {
+  const lower = dialogue.toLowerCase();
+  if (/\b(whisper|secret|shh|quietly)\b/.test(lower) || dialogue.includes('...')) return 'whisper';
+  if (/\b(oops|obviously|funny how|sure|good thing)\b/.test(lower) || expression === 'smirk') {
+    return 'sarcastic';
+  }
+  if (expression === 'shocked' || dialogue.includes('?!')) return 'dramatic';
+  if (expression === 'sad') return 'emotional';
+  if (expression === 'happy' && dialogue.includes('!')) return 'excited';
+  if (expression === 'happy') return 'cheerful';
+  return 'dramatic';
+}
+
+function inferTableProp(bg: BackgroundId, text: string): PropId {
+  const lower = text.toLowerCase();
+  if (/spilled/.test(lower)) return 'spilled_coffee';
+  if (/coffee|latte/.test(lower)) return 'iced_coffee';
+  if (/serum|skincare|cleanser/.test(lower)) return 'cleanser_bottle';
+  if (/cream|moistur/.test(lower)) return 'cream_jar';
+  if (/laptop|thesis|essay/.test(lower)) return 'laptop';
+  if (/textbook|study|exam|grade/.test(lower)) return 'exam_paper';
+  if (/note|letter/.test(lower)) return 'secret_note';
+  if (/diploma/.test(lower)) return 'diploma';
+  if (bg === 'campus_cafe') return 'iced_coffee';
+  if (bg === 'vanity_table') return 'cleanser_bottle';
+  if (bg === 'lecture_hall') return 'notebook_pen';
+  return 'none';
+}
+
+function inferHandProp(bg: BackgroundId, text: string, charId: CharacterId): PropId {
+  const matched = matchProp(text);
+  if (matched !== 'none') return matched;
+  if (bg === 'grad_stage') return charId === 'lara' ? 'diploma' : 'polaroid_camera';
+  if (bg === 'vanity_table') return 'serum_dropper';
+  if (bg === 'lecture_hall') return 'notebook_pen';
+  if (bg === 'campus_cafe') return 'iced_coffee';
+  return 'none';
+}
+
+function inferMentionedListener(
+  text: string,
+  speakerCharId: CharacterId
+): CharacterId | null {
+  const candidates: CharacterId[] = ['lara', 'maya', 'liam', 'chloe', 'miller', 'zoe'];
+  const lower = text.toLowerCase();
+  for (const cid of candidates) {
+    if (cid === speakerCharId) continue;
+    const regex = new RegExp(`\\b${cid}\\b`, 'i');
+    if (regex.test(lower)) return cid;
+  }
+  return null;
+}
+
 /**
- * Reliable local script parser fallback. Builds and returns the COMPLETE ordered Slide[] array.
+ * Reliable local script parser fallback with full dramatic Auto-Directing.
+ * Builds and returns the COMPLETE ordered Slide[] array.
  */
 export function parseScriptLocally(
   rawScript: string,
@@ -261,13 +454,10 @@ export function parseScriptLocally(
         speakerName = m[1].trim();
         dialogueLines = [m[2].trim()];
       } else {
-        // Check if this is another speaker line like "Voiceover: ..."
         const genericSpeaker = cleanedLine.match(/^(Voiceover|VO|Host|Speaker)\s*:\s*(.+)$/i);
         if (genericSpeaker) {
           speakerName = genericSpeaker[1].trim();
           dialogueLines = [genericSpeaker[2].trim()];
-        } else if (dialogueLines.length === 0) {
-          dialogueLines.push(rawLine);
         } else {
           dialogueLines.push(rawLine);
         }
@@ -282,73 +472,186 @@ export function parseScriptLocally(
       dialogue = (fallbackLine || headerInfo.subtitle || lines[lines.length - 1] || '').trim();
     }
 
+    const bg = bgMatch ? matchBackground(bgMatch[1]) : matchBackground(block);
+    const autoPosture = inferPosture(block, bg);
+    const autoWalk = inferWalkBob(block, bg, autoPosture);
+
     const characters: CharacterSlot[] = [];
     if (charsMatch) {
-      // Split entries like "Lara (Outfit, Expr, ...), Maya (...)"
       const entries = charsMatch[1]
         .split(/\)\s*,\s*/)
         .map((e) => (e.includes('(') && !e.endsWith(')') ? `${e})` : e));
       entries.slice(0, 3).forEach((entry, ci) => {
         const cid = matchCharacter(entry);
-        const prop = matchProp(entry);
+        const explicitProp = matchProp(entry);
+        const isSpeaker = speakerName.toLowerCase().includes(cid);
+        const expr = matchExpression(entry);
+        const pose = inferDramaticPose(expr, `${entry} ${dialogue}`, isSpeaker, idx + ci);
+        const entryPosture = /\bsit|seated\b/i.test(entry) ? 'seated' : autoPosture;
+        const entryWalk =
+          /\bwalk|strut|run|rush\b/i.test(entry) ? true : entryPosture === 'seated' ? false : autoWalk;
         const positions =
           entries.length === 1 ? [0.5] : entries.length === 2 ? [0.34, 0.68] : [0.24, 0.52, 0.78];
         characters.push({
           id: makeId('char'),
           characterId: cid,
           x: positions[ci] ?? 0.5,
-          yOffset: 0,
-          scale: entries.length === 3 ? 0.9 : 1.0,
+          yOffset: entryPosture === 'seated' ? 10 : 0,
+          scale: entries.length === 1 ? 1.06 : entries.length === 3 ? 0.9 : 1.0,
           flipX: ci === entries.length - 1 && entries.length > 1,
-          posture: 'standing',
+          posture: entryPosture,
+          walkBobEnabled: entryWalk,
+          headTilt: inferHeadTilt(expr, isSpeaker),
           outfit: matchOutfit(entry),
-          expression: matchExpression(entry),
+          expression: expr,
           skinConditions: matchSkinConditions(entry),
           facialOverlay: matchFacialOverlay(entry),
-          posePreset: 'neutral',
+          posePreset: pose,
           useManualArmFK: false,
-          arms: { ...POSE_PRESETS.neutral.arms },
-          leftHandProp: prop,
+          arms: { ...POSE_PRESETS[pose].arms },
+          leftHandProp:
+            explicitProp !== 'none'
+              ? explicitProp
+              : isSpeaker
+              ? inferHandProp(bg, block, cid)
+              : 'none',
           rightHandProp: 'none',
-          isSpeaker: speakerName.toLowerCase().includes(cid),
+          isSpeaker,
         });
       });
     } else {
       const cid = matchCharacter(speakerName);
-      characters.push({
-        id: makeId('char'),
-        characterId: cid,
-        x: 0.5,
-        yOffset: 0,
-        scale: 1.0,
-        flipX: false,
-        posture: 'standing',
-        outfit: 'signature',
-        expression: matchExpression(dialogue),
-        skinConditions: [],
-        facialOverlay: 'none',
-        posePreset: 'neutral',
-        useManualArmFK: false,
-        arms: { ...POSE_PRESETS.neutral.arms },
-        leftHandProp: 'none',
-        rightHandProp: 'none',
-        isSpeaker: true,
-      });
+      const expr = matchExpression(dialogue);
+      const listener = inferMentionedListener(`${block} ${dialogue}`, cid);
+      const speakerPose = inferDramaticPose(expr, dialogue, true, idx);
+      const speakerProp = inferHandProp(bg, block, cid);
+
+      if (listener) {
+        const listenerExpr: ExpressionId =
+          expr === 'smirk' || expr === 'annoyed'
+            ? 'shocked'
+            : expr === 'shocked'
+            ? 'suspicious'
+            : 'happy';
+        const listenerPose = inferDramaticPose(listenerExpr, dialogue, false, idx + 1);
+        characters.push(
+          {
+            id: makeId('char'),
+            characterId: listener,
+            x: 0.34,
+            yOffset: autoPosture === 'seated' ? 10 : 0,
+            scale: 0.98,
+            flipX: false,
+            posture: autoPosture,
+            walkBobEnabled: autoWalk,
+            headTilt: inferHeadTilt(listenerExpr, false),
+            outfit: idx === 0 && listener === 'lara' ? 'messy_hoodie' : 'signature',
+            expression: listenerExpr,
+            skinConditions: idx === 0 && listener === 'lara' ? ['dark_circles'] : [],
+            facialOverlay: 'none',
+            posePreset: listenerPose,
+            useManualArmFK: false,
+            arms: { ...POSE_PRESETS[listenerPose].arms },
+            leftHandProp: 'none',
+            rightHandProp: 'none',
+            isSpeaker: false,
+          },
+          {
+            id: makeId('char'),
+            characterId: cid,
+            x: 0.68,
+            yOffset: autoPosture === 'seated' ? 10 : 0,
+            scale: 1.02,
+            flipX: true,
+            posture: autoPosture,
+            walkBobEnabled: autoWalk,
+            headTilt: inferHeadTilt(expr, true),
+            outfit:
+              bg === 'grad_stage'
+                ? 'grad_gown'
+                : bg === 'vanity_table'
+                ? 'messy_hoodie'
+                : 'signature',
+            expression: expr,
+            skinConditions: bg === 'grad_stage' ? ['glass_glow'] : [],
+            facialOverlay: bg === 'vanity_table' ? 'cream_dots' : 'none',
+            posePreset: speakerPose,
+            useManualArmFK: false,
+            arms: { ...POSE_PRESETS[speakerPose].arms },
+            leftHandProp: speakerProp,
+            rightHandProp: 'none',
+            isSpeaker: true,
+          }
+        );
+      } else {
+        characters.push({
+          id: makeId('char'),
+          characterId: cid,
+          x: 0.5,
+          yOffset: autoPosture === 'seated' ? 10 : 0,
+          scale: 1.06,
+          flipX: false,
+          posture: autoPosture,
+          walkBobEnabled: autoWalk,
+          headTilt: inferHeadTilt(expr, true),
+          outfit:
+            bg === 'grad_stage'
+              ? 'grad_gown'
+              : bg === 'vanity_table'
+              ? 'messy_hoodie'
+              : idx >= blocks.length - 2 && cid === 'lara'
+              ? 'glowup_dress'
+              : 'signature',
+          expression: expr,
+          skinConditions: bg === 'grad_stage' ? ['glass_glow'] : [],
+          facialOverlay: bg === 'vanity_table' ? 'cream_dots' : 'none',
+          posePreset: speakerPose,
+          useManualArmFK: false,
+          arms: { ...POSE_PRESETS[speakerPose].arms },
+          leftHandProp: speakerProp,
+          rightHandProp: 'none',
+          isSpeaker: true,
+        });
+      }
     }
+
+    const primaryExpr =
+      characters.find((c) => c.isSpeaker)?.expression || characters[0]?.expression || 'happy';
 
     const estDuration = Math.max(
       2.6,
       Math.min(8.5, Math.round((dialogue.split(/\s+/).filter(Boolean).length * 0.34 + 1.1) * 10) / 10)
     );
 
-    const fxText = fxMatch?.[1] || '';
-    const hasSpoilerBlur =
-      /spoiler|mystery\s*blur|\bblur\b/i.test(fxText) || /spoiler\s*blur/i.test(block);
-    const hasFastForward =
-      /fast\s*forward|time[-\s]*lapse|speed\s*lines|>>/i.test(fxText) ||
-      /fast\s*forward/i.test(block);
+    const fxText = fxMatch?.[1]?.trim() || '';
+    const explicitNoFx = fxMatch && /^none$/i.test(fxText);
+    const resolvedEffect: ScreenEffectId = fxMatch
+      ? explicitNoFx
+        ? 'none'
+        : matchEffect(fxText) !== 'none'
+        ? matchEffect(fxText)
+        : inferDramaticEffect(block, primaryExpr, idx, blocks.length)
+      : inferDramaticEffect(block, primaryExpr, idx, blocks.length);
 
-    const slideTitle = tagMatch?.[1]?.trim() || headerInfo.subtitle || headerInfo.label || `Scene ${idx + 1}`;
+    const transText = transMatch?.[1]?.trim() || '';
+    const explicitCut = transMatch && /^(?:hard\s*)?cut|none|instant/i.test(transText);
+    const resolvedTransition: TransitionId = transMatch
+      ? explicitCut
+        ? 'cut'
+        : matchTransition(transText)
+      : inferSmoothTransition(resolvedEffect, primaryExpr, idx);
+
+    const hasSpoilerBlur =
+      /spoiler|mystery\s*blur|\bblur\b|sneak\s*peek|wait\s+till\s+day\s+30|\?\?\?/i.test(
+        `${fxText} ${block}`
+      );
+    const hasFastForward =
+      /fast\s*forward|time[-\s]*lapse|speed\s*lines|>>|weeks\s+later|days\s+later|montage/i.test(
+        `${fxText} ${block}`
+      );
+
+    const slideTitle =
+      tagMatch?.[1]?.trim() || headerInfo.subtitle || headerInfo.label || `Scene ${idx + 1}`;
     const tagText =
       tagMatch?.[1]?.trim() ||
       (headerInfo.label ? headerInfo.label.toUpperCase() : `SCENE ${idx + 1}`);
@@ -357,18 +660,18 @@ export function parseScriptLocally(
       id: makeId('slide'),
       title: slideTitle,
       duration: estDuration,
-      background: bgMatch ? matchBackground(bgMatch[1]) : matchBackground(block),
+      background: bg,
       tableMode: 'auto',
-      tableProp: 'none',
-      effect: fxMatch ? matchEffect(fxMatch[1]) : 'none',
+      tableProp: inferTableProp(bg, block),
+      effect: resolvedEffect,
       spoilerBlur: hasSpoilerBlur,
       spoilerBlurPx: 14,
       fastForward: hasFastForward,
-      transition: transMatch ? matchTransition(transMatch[1]) : 'cut',
+      transition: resolvedTransition,
       characters,
       dialogue,
       speakerName,
-      emotionOverride: 'auto',
+      emotionOverride: inferEmotionOverride(primaryExpr, dialogue),
       captionStyle: defaultCaptionStyle,
       showCaptions: true,
       hud: {
@@ -433,14 +736,19 @@ export async function autoEditScriptWithGemini(
         confidencePct?: number;
         tagText?: string;
         background?: string;
+        tableProp?: string;
         effect?: string;
         spoilerBlur?: boolean;
         fastForward?: boolean;
         transition?: string;
+        emotionOverride?: string;
         speakerName?: string;
         dialogue?: string;
         characters?: Array<{
           characterId?: string;
+          posture?: string;
+          walkBobEnabled?: boolean;
+          headTilt?: number;
           outfit?: string;
           expression?: string;
           skinConditions?: string[];
@@ -466,29 +774,64 @@ export async function autoEditScriptWithGemini(
     const validOverlays = new Set(FACIAL_OVERLAY_OPTIONS.map((o) => o.id));
     const validProps = new Set(PROP_OPTIONS.map((o) => o.id));
     const validPoses = new Set(Object.keys(POSE_PRESETS) as PosePresetId[]);
+    const validEmotions = new Set(EMOTION_OPTIONS.map((o) => o.id));
 
     const allParsedSlides: Slide[] = parsed.map((item, idx) => {
+      const dialogue = (item.dialogue || '').trim();
+      const bg: BackgroundId = validBgs.has(item.background as BackgroundId)
+        ? (item.background as BackgroundId)
+        : matchBackground(`${item.background || ''} ${item.title || ''} ${dialogue}`);
+
       const rawChars = (item.characters || []).slice(0, 3);
       const positions =
         rawChars.length <= 1 ? [0.5] : rawChars.length === 2 ? [0.34, 0.68] : [0.24, 0.52, 0.78];
 
       const characters: CharacterSlot[] = rawChars.map((rc, ci) => {
         const cid = matchCharacter(rc.characterId || 'lara');
-        const pose: PosePresetId = validPoses.has(rc.posePreset as PosePresetId)
+        const isSpeaker = (item.speakerName || '').toLowerCase().includes(cid);
+        const expr: ExpressionId = validExpr.has(rc.expression as ExpressionId)
+          ? (rc.expression as ExpressionId)
+          : matchExpression(dialogue);
+        const rawPose = validPoses.has(rc.posePreset as PosePresetId)
           ? (rc.posePreset as PosePresetId)
           : 'neutral';
+        const pose: PosePresetId =
+          rawPose === 'neutral'
+            ? inferDramaticPose(expr, dialogue, isSpeaker, idx + ci)
+            : rawPose;
+        const posture: 'standing' | 'seated' =
+          rc.posture === 'seated' || rc.posture === 'standing'
+            ? rc.posture
+            : inferPosture(`${item.title || ''} ${dialogue}`, bg);
+        const walkBobEnabled =
+          typeof rc.walkBobEnabled === 'boolean'
+            ? posture === 'seated'
+              ? false
+              : rc.walkBobEnabled
+            : inferWalkBob(`${item.title || ''} ${dialogue}`, bg, posture);
+        const headTilt =
+          typeof rc.headTilt === 'number' && Number.isFinite(rc.headTilt)
+            ? Math.max(-15, Math.min(15, Math.round(rc.headTilt)))
+            : inferHeadTilt(expr, isSpeaker);
+        const leftProp = validProps.has(rc.leftHandProp as PropId)
+          ? (rc.leftHandProp as PropId)
+          : 'none';
+        const rightProp = validProps.has(rc.rightHandProp as PropId)
+          ? (rc.rightHandProp as PropId)
+          : 'none';
+
         return {
           id: makeId('char'),
           characterId: cid,
           x: positions[ci] ?? 0.5,
-          yOffset: 0,
-          scale: rawChars.length === 3 ? 0.9 : 1.0,
+          yOffset: posture === 'seated' ? 10 : 0,
+          scale: rawChars.length === 1 ? 1.06 : rawChars.length === 3 ? 0.9 : 1.0,
           flipX: ci === rawChars.length - 1 && rawChars.length > 1,
-          posture: 'standing',
+          posture,
+          walkBobEnabled,
+          headTilt,
           outfit: validOutfits.has(rc.outfit as OutfitId) ? (rc.outfit as OutfitId) : 'signature',
-          expression: validExpr.has(rc.expression as ExpressionId)
-            ? (rc.expression as ExpressionId)
-            : 'happy',
+          expression: expr,
           skinConditions: (rc.skinConditions || []).filter((s): s is SkinConditionId =>
             validSkin.has(s as SkinConditionId)
           ),
@@ -498,62 +841,106 @@ export async function autoEditScriptWithGemini(
           posePreset: pose,
           useManualArmFK: false,
           arms: { ...POSE_PRESETS[pose].arms },
-          leftHandProp: validProps.has(rc.leftHandProp as PropId) ? (rc.leftHandProp as PropId) : 'none',
-          rightHandProp: validProps.has(rc.rightHandProp as PropId) ? (rc.rightHandProp as PropId) : 'none',
-          isSpeaker: (item.speakerName || '').toLowerCase().includes(cid),
+          leftHandProp:
+            leftProp !== 'none'
+              ? leftProp
+              : isSpeaker && rightProp === 'none'
+              ? inferHandProp(bg, `${item.title || ''} ${dialogue}`, cid)
+              : 'none',
+          rightHandProp: rightProp,
+          isSpeaker,
         };
       });
 
-      const dialogue = (item.dialogue || '').trim();
       const estDuration = Math.max(
         2.6,
         Math.min(8.5, Math.round((dialogue.split(/\s+/).filter(Boolean).length * 0.34 + 1.1) * 10) / 10)
       );
 
+      const fallbackCid = matchCharacter(item.speakerName || 'lara');
+      const fallbackExpr = matchExpression(dialogue);
+      const fallbackPose = inferDramaticPose(fallbackExpr, dialogue, true, idx);
+      const fallbackPosture = inferPosture(`${item.title || ''} ${dialogue}`, bg);
       const fallbackCharacters: CharacterSlot[] = [
         {
           id: makeId('char'),
-          characterId: matchCharacter(item.speakerName || 'lara'),
+          characterId: fallbackCid,
           x: 0.5,
-          yOffset: 0,
-          scale: 1.0,
+          yOffset: fallbackPosture === 'seated' ? 10 : 0,
+          scale: 1.06,
           flipX: false,
-          posture: 'standing',
+          posture: fallbackPosture,
+          walkBobEnabled: inferWalkBob(`${item.title || ''} ${dialogue}`, bg, fallbackPosture),
+          headTilt: inferHeadTilt(fallbackExpr, true),
           outfit: 'signature',
-          expression: matchExpression(dialogue),
+          expression: fallbackExpr,
           skinConditions: [],
           facialOverlay: 'none',
-          posePreset: 'neutral',
+          posePreset: fallbackPose,
           useManualArmFK: false,
-          arms: { ...POSE_PRESETS.neutral.arms },
-          leftHandProp: 'none',
+          arms: { ...POSE_PRESETS[fallbackPose].arms },
+          leftHandProp: inferHandProp(bg, `${item.title || ''} ${dialogue}`, fallbackCid),
           rightHandProp: 'none',
           isSpeaker: true,
         },
       ];
 
+      const finalChars = characters.length ? characters : fallbackCharacters;
+      const primaryExpr =
+        finalChars.find((c) => c.isSpeaker)?.expression || finalChars[0]?.expression || 'happy';
+
+      const rawEffect: ScreenEffectId = validFx.has(item.effect as ScreenEffectId)
+        ? (item.effect as ScreenEffectId)
+        : matchEffect(`${item.effect || ''} ${item.title || ''} ${dialogue}`);
+      const resolvedEffect: ScreenEffectId =
+        rawEffect === 'none'
+          ? inferDramaticEffect(`${item.title || ''} ${dialogue}`, primaryExpr, idx, parsed.length)
+          : rawEffect;
+
+      const rawTransition: TransitionId = validTransitions.has(item.transition as TransitionId)
+        ? (item.transition as TransitionId)
+        : matchTransition(item.transition || '');
+      const resolvedTransition: TransitionId =
+        rawTransition === 'cut'
+          ? inferSmoothTransition(resolvedEffect, primaryExpr, idx)
+          : rawTransition;
+
+      const rawTableProp = validProps.has(item.tableProp as PropId)
+        ? (item.tableProp as PropId)
+        : 'none';
+      const resolvedTableProp =
+        rawTableProp !== 'none' ? rawTableProp : inferTableProp(bg, `${item.title || ''} ${dialogue}`);
+
+      const rawEmotion = validEmotions.has(item.emotionOverride as EmotionOverrideId)
+        ? (item.emotionOverride as EmotionOverrideId)
+        : 'auto';
+      const resolvedEmotion =
+        rawEmotion !== 'auto' ? rawEmotion : inferEmotionOverride(primaryExpr, dialogue);
+
       return {
         id: makeId('slide'),
         title: item.title || `Scene ${idx + 1}`,
         duration: estDuration,
-        background: validBgs.has(item.background as BackgroundId)
-          ? (item.background as BackgroundId)
-          : matchBackground(item.background || ''),
+        background: bg,
         tableMode: 'auto',
-        tableProp: 'none',
-        effect: validFx.has(item.effect as ScreenEffectId)
-          ? (item.effect as ScreenEffectId)
-          : matchEffect(item.effect || ''),
-        spoilerBlur: Boolean(item.spoilerBlur),
+        tableProp: resolvedTableProp,
+        effect: resolvedEffect,
+        spoilerBlur:
+          Boolean(item.spoilerBlur) ||
+          /spoiler|mystery\s*blur|sneak\s*peek|wait\s+till\s+day\s+30|\?\?\?/i.test(
+            `${item.title || ''} ${dialogue}`
+          ),
         spoilerBlurPx: 14,
-        fastForward: Boolean(item.fastForward),
-        transition: validTransitions.has(item.transition as TransitionId)
-          ? (item.transition as TransitionId)
-          : matchTransition(item.transition || ''),
-        characters: characters.length ? characters : fallbackCharacters,
+        fastForward:
+          Boolean(item.fastForward) ||
+          /fast\s*forward|time[-\s]*lapse|>>|weeks\s+later|days\s+later|montage/i.test(
+            `${item.title || ''} ${dialogue}`
+          ),
+        transition: resolvedTransition,
+        characters: finalChars,
         dialogue,
         speakerName: item.speakerName || 'Lara',
-        emotionOverride: 'auto',
+        emotionOverride: resolvedEmotion,
         captionStyle: defaultCaptionStyle,
         showCaptions: true,
         hud: {
