@@ -195,7 +195,7 @@ Allowed values:
 - posePreset: ${POSE_PRESET_IDS.join(', ')}
 - prop: ${PROP_IDS.join(', ')}
 
-Keep exact spoken dialogue text after ":" unchanged. Return ONLY valid JSON matching the schema.`;
+Keep exact spoken dialogue text after ":" unchanged. IMPORTANT: Preserve EVERY single scene in exact order (for example, if the script contains [Scene 1] through [Scene 8], output ALL 8 slide objects—never skip, merge, or keep only the last scene). Return ONLY valid JSON matching the schema.`;
 
   try {
     const interaction = await ai.interactions.create({

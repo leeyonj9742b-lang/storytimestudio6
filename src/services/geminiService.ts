@@ -33,8 +33,11 @@ import {
   storeCachedVoice,
 } from './audioEngine';
 
+let idCounter = 0;
+
 function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  idCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${idCounter}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function matchBackground(text: string): BackgroundId {
@@ -148,52 +151,148 @@ function matchTransition(text: string): TransitionId {
   return 'cut';
 }
 
+const SCENE_HEADER_LINE_RE =
+  /^\s*(?:#{1,6}\s*)?(?:\*{1,2}\s*)?(?:\[\s*(?:Scene|Slide)\s+\d+[^\]]*\]|\(\s*(?:Scene|Slide)\s+\d+[^)]*\)|(?:Scene|Slide)\s+\d+(?:\s*[:\-–—•|].*)?|\d+\.\s+\S.*)(?:\s*\*{1,2})?\s*$/i;
+
+const EXPLICIT_SCENE_TAG_RE =
+  /^\s*(?:#{1,6}\s*)?(?:\*{1,2}\s*)?(?:\[\s*)?(?:\(\s*)?(Scene|Slide)\s+(\d+)(?:\s*[:\-–—•|]\s*([^\]\)*]+))?(?:\s*[\]\)])?(?:\s*\*{1,2})?\s*$/i;
+
+const METADATA_LINE_RE =
+  /^(?:Days|Glow[-\s]*Up|Confidence|Tag|Background|Characters?|Effect|Effects|Transition)\s*:/i;
+
+function extractSceneHeaderInfo(headerLine: string): {
+  isExplicit: boolean;
+  label?: string;
+  subtitle?: string;
+} {
+  const m = headerLine.match(EXPLICIT_SCENE_TAG_RE);
+  if (!m) return { isExplicit: false };
+  const num = m[2];
+  const subtitle = m[3]?.trim();
+  return {
+    isExplicit: true,
+    label: `Scene ${num}`,
+    subtitle: subtitle || undefined,
+  };
+}
+
+function splitScriptIntoSceneBlocks(rawScript: string): string[] {
+  const normalized = rawScript.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split('\n');
+  const blocks: string[][] = [];
+  let current: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const isHeader =
+      EXPLICIT_SCENE_TAG_RE.test(trimmed) ||
+      (SCENE_HEADER_LINE_RE.test(trimmed) && /^\s*\d+\.\s+/.test(trimmed));
+
+    if (isHeader && current.length > 0) {
+      const joined = current.join('\n').trim();
+      if (joined) blocks.push(current);
+      current = [line];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) {
+    const joined = current.join('\n').trim();
+    if (joined) blocks.push(current);
+  }
+
+  // Drop leading preamble (e.g. a title line before "[Scene 1]") when real scene headers exist
+  if (blocks.length > 1) {
+    const firstHeader = blocks[0].find((l) => l.trim().length > 0)?.trim() || '';
+    const hasExplicitLater = blocks
+      .slice(1)
+      .some((b) => EXPLICIT_SCENE_TAG_RE.test((b.find((l) => l.trim().length > 0) || '').trim()));
+    if (hasExplicitLater && !EXPLICIT_SCENE_TAG_RE.test(firstHeader)) {
+      blocks.shift();
+    }
+  }
+
+  return blocks
+    .map((b) => b.join('\n').trim())
+    .filter(Boolean);
+}
+
 /**
- * Reliable local regex script parser fallback.
+ * Reliable local script parser fallback. Builds and returns the COMPLETE ordered Slide[] array.
  */
 export function parseScriptLocally(
   rawScript: string,
   defaultCaptionStyle: CaptionStyleId
 ): Slide[] {
-  const blocks = rawScript
-    .split(/\n\s*(?=Scene\s+\d+|Slide\s+\d+|\d+\.)/i)
-    .map((b) => b.trim())
-    .filter(Boolean);
-
+  const blocks = splitScriptIntoSceneBlocks(rawScript);
   if (blocks.length === 0) return [];
 
-  return blocks.map((block, idx) => {
+  const allParsedSlides: Slide[] = [];
+
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const block = blocks[idx];
     const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    const headerInfo = extractSceneHeaderInfo(lines[0] || '');
+
     const daysMatch = block.match(/Days\s*:\s*(\d+)/i);
     const glowMatch = block.match(/Glow[-\s]*Up\s*:\s*(\d+)/i);
     const confMatch = block.match(/Confidence\s*:\s*(\d+)/i);
     const tagMatch = block.match(/Tag\s*:\s*(.+)/i);
     const bgMatch = block.match(/Background\s*:\s*(.+)/i);
-    const fxMatch = block.match(/Effect\s*:\s*(.+)/i);
+    const fxMatch = block.match(/Effects?\s*:\s*(.+)/i);
     const transMatch = block.match(/Transition\s*:\s*(.+)/i);
     const charsMatch = block.match(/Characters?\s*:\s*(.+)/i);
 
     let speakerName = 'Lara';
-    let dialogue = '';
-    for (const line of lines) {
-      const m = line.match(/^(Lara|Maya|Liam|Chloe|Prof\.?\s*Miller|Miller|Zoe|Narrator)\s*:\s*(.+)$/i);
+    let dialogueLines: string[] = [];
+
+    for (let li = 0; li < lines.length; li++) {
+      const rawLine = lines[li];
+      if (li === 0 && headerInfo.isExplicit) continue;
+      if (METADATA_LINE_RE.test(rawLine)) continue;
+
+      const cleanedLine = rawLine.replace(/^\*{1,2}([^*]+)\*{1,2}\s*:/, '$1:');
+      const m = cleanedLine.match(
+        /^(Lara|Maya|Liam|Chloe|Prof\.?\s*Miller|Miller|Zoe|Narrator)(?:\s*\([^)]*\))?\s*:\s*(.+)$/i
+      );
       if (m) {
-        speakerName = m[1];
-        dialogue = m[2].trim();
+        speakerName = m[1].trim();
+        dialogueLines = [m[2].trim()];
+      } else {
+        // Check if this is another speaker line like "Voiceover: ..."
+        const genericSpeaker = cleanedLine.match(/^(Voiceover|VO|Host|Speaker)\s*:\s*(.+)$/i);
+        if (genericSpeaker) {
+          speakerName = genericSpeaker[1].trim();
+          dialogueLines = [genericSpeaker[2].trim()];
+        } else if (dialogueLines.length === 0) {
+          dialogueLines.push(rawLine);
+        } else {
+          dialogueLines.push(rawLine);
+        }
       }
     }
+
+    let dialogue = dialogueLines.join(' ').trim();
     if (!dialogue) {
-      dialogue = lines[lines.length - 1] || '';
+      const fallbackLine = [...lines]
+        .reverse()
+        .find((l, i) => !(i === lines.length - 1 && headerInfo.isExplicit) && !METADATA_LINE_RE.test(l));
+      dialogue = (fallbackLine || headerInfo.subtitle || lines[lines.length - 1] || '').trim();
     }
 
     const characters: CharacterSlot[] = [];
     if (charsMatch) {
       // Split entries like "Lara (Outfit, Expr, ...), Maya (...)"
-      const entries = charsMatch[1].split(/\)\s*,\s*/).map((e) => (e.includes('(') && !e.endsWith(')') ? `${e})` : e));
+      const entries = charsMatch[1]
+        .split(/\)\s*,\s*/)
+        .map((e) => (e.includes('(') && !e.endsWith(')') ? `${e})` : e));
       entries.slice(0, 3).forEach((entry, ci) => {
         const cid = matchCharacter(entry);
         const prop = matchProp(entry);
-        const positions = entries.length === 1 ? [0.5] : entries.length === 2 ? [0.34, 0.68] : [0.24, 0.52, 0.78];
+        const positions =
+          entries.length === 1 ? [0.5] : entries.length === 2 ? [0.34, 0.68] : [0.24, 0.52, 0.78];
         characters.push({
           id: makeId('char'),
           characterId: cid,
@@ -237,22 +336,33 @@ export function parseScriptLocally(
       });
     }
 
-    const estDuration = Math.max(2.6, Math.min(8.5, Math.round((dialogue.split(/\s+/).length * 0.34 + 1.1) * 10) / 10));
+    const estDuration = Math.max(
+      2.6,
+      Math.min(8.5, Math.round((dialogue.split(/\s+/).filter(Boolean).length * 0.34 + 1.1) * 10) / 10)
+    );
 
     const fxText = fxMatch?.[1] || '';
-    const hasSpoilerBlur = /spoiler|mystery\s*blur|\bblur\b/i.test(fxText) || /spoiler\s*blur/i.test(block);
-    const hasFastForward = /fast\s*forward|time[-\s]*lapse|speed\s*lines|>>/i.test(fxText) || /fast\s*forward/i.test(block);
+    const hasSpoilerBlur =
+      /spoiler|mystery\s*blur|\bblur\b/i.test(fxText) || /spoiler\s*blur/i.test(block);
+    const hasFastForward =
+      /fast\s*forward|time[-\s]*lapse|speed\s*lines|>>/i.test(fxText) ||
+      /fast\s*forward/i.test(block);
 
-    return {
+    const slideTitle = tagMatch?.[1]?.trim() || headerInfo.subtitle || headerInfo.label || `Scene ${idx + 1}`;
+    const tagText =
+      tagMatch?.[1]?.trim() ||
+      (headerInfo.label ? headerInfo.label.toUpperCase() : `SCENE ${idx + 1}`);
+
+    allParsedSlides.push({
       id: makeId('slide'),
-      title: tagMatch?.[1]?.trim() || `Scene ${idx + 1}`,
+      title: slideTitle,
       duration: estDuration,
       background: bgMatch ? matchBackground(bgMatch[1]) : matchBackground(block),
       tableMode: 'auto',
       tableProp: 'none',
       effect: fxMatch ? matchEffect(fxMatch[1]) : 'none',
       spoilerBlur: hasSpoilerBlur,
-      spoilerBlurPx: hasSpoilerBlur ? 14 : 14,
+      spoilerBlurPx: 14,
       fastForward: hasFastForward,
       transition: transMatch ? matchTransition(transMatch[1]) : 'cut',
       characters,
@@ -263,16 +373,18 @@ export function parseScriptLocally(
       showCaptions: true,
       hud: {
         enabled: true,
-        daysLeft: daysMatch ? parseInt(daysMatch[1], 10) : Math.max(0, 30 - idx * 7),
-        glowUpPct: glowMatch ? parseInt(glowMatch[1], 10) : Math.min(100, 15 + idx * 21),
+        daysLeft: daysMatch ? parseInt(daysMatch[1], 10) : Math.max(0, 30 - idx * 4),
+        glowUpPct: glowMatch ? parseInt(glowMatch[1], 10) : Math.min(100, 12 + idx * 12),
         glowUpDelta: idx === 0 ? 0 : 12,
-        confidencePct: confMatch ? parseInt(confMatch[1], 10) : Math.min(100, 18 + idx * 20),
+        confidencePct: confMatch ? parseInt(confMatch[1], 10) : Math.min(100, 15 + idx * 12),
         confidenceDelta: idx === 0 ? 0 : 10,
-        tagText: tagMatch?.[1]?.trim() || `SCENE ${idx + 1}`,
+        tagText,
       },
       overlays: createDefaultOverlayState(),
-    };
-  });
+    });
+  }
+
+  return allParsedSlides;
 }
 
 /**
@@ -355,7 +467,7 @@ export async function autoEditScriptWithGemini(
     const validProps = new Set(PROP_OPTIONS.map((o) => o.id));
     const validPoses = new Set(Object.keys(POSE_PRESETS) as PosePresetId[]);
 
-    const slides: Slide[] = parsed.map((item, idx) => {
+    const allParsedSlides: Slide[] = parsed.map((item, idx) => {
       const rawChars = (item.characters || []).slice(0, 3);
       const positions =
         rawChars.length <= 1 ? [0.5] : rawChars.length === 2 ? [0.34, 0.68] : [0.24, 0.52, 0.78];
@@ -395,8 +507,30 @@ export async function autoEditScriptWithGemini(
       const dialogue = (item.dialogue || '').trim();
       const estDuration = Math.max(
         2.6,
-        Math.min(8.5, Math.round((dialogue.split(/\s+/).length * 0.34 + 1.1) * 10) / 10)
+        Math.min(8.5, Math.round((dialogue.split(/\s+/).filter(Boolean).length * 0.34 + 1.1) * 10) / 10)
       );
+
+      const fallbackCharacters: CharacterSlot[] = [
+        {
+          id: makeId('char'),
+          characterId: matchCharacter(item.speakerName || 'lara'),
+          x: 0.5,
+          yOffset: 0,
+          scale: 1.0,
+          flipX: false,
+          posture: 'standing',
+          outfit: 'signature',
+          expression: matchExpression(dialogue),
+          skinConditions: [],
+          facialOverlay: 'none',
+          posePreset: 'neutral',
+          useManualArmFK: false,
+          arms: { ...POSE_PRESETS.neutral.arms },
+          leftHandProp: 'none',
+          rightHandProp: 'none',
+          isSpeaker: true,
+        },
+      ];
 
       return {
         id: makeId('slide'),
@@ -416,9 +550,7 @@ export async function autoEditScriptWithGemini(
         transition: validTransitions.has(item.transition as TransitionId)
           ? (item.transition as TransitionId)
           : matchTransition(item.transition || ''),
-        characters: characters.length
-          ? characters
-          : parseScriptLocally(dialogue, defaultCaptionStyle)[0].characters,
+        characters: characters.length ? characters : fallbackCharacters,
         dialogue,
         speakerName: item.speakerName || 'Lara',
         emotionOverride: 'auto',
@@ -426,22 +558,22 @@ export async function autoEditScriptWithGemini(
         showCaptions: true,
         hud: {
           enabled: true,
-          daysLeft: typeof item.daysLeft === 'number' ? item.daysLeft : Math.max(0, 30 - idx * 7),
+          daysLeft: typeof item.daysLeft === 'number' ? item.daysLeft : Math.max(0, 30 - idx * 4),
           glowUpPct:
-            typeof item.glowUpPct === 'number' ? item.glowUpPct : Math.min(100, 15 + idx * 20),
-          glowUpDelta: idx === 0 ? 0 : 14,
+            typeof item.glowUpPct === 'number' ? item.glowUpPct : Math.min(100, 12 + idx * 12),
+          glowUpDelta: idx === 0 ? 0 : 12,
           confidencePct:
             typeof item.confidencePct === 'number'
               ? item.confidencePct
-              : Math.min(100, 20 + idx * 18),
-          confidenceDelta: idx === 0 ? 0 : 12,
+              : Math.min(100, 15 + idx * 12),
+          confidenceDelta: idx === 0 ? 0 : 10,
           tagText: item.tagText || `SCENE ${idx + 1}`,
         },
         overlays: createDefaultOverlayState(),
       };
     });
 
-    return { slides, usedSource: 'gemini' };
+    return { slides: allParsedSlides, usedSource: 'gemini' };
   } catch {
     return {
       slides: parseScriptLocally(script, defaultCaptionStyle),

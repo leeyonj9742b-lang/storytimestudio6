@@ -361,13 +361,16 @@ export default function App() {
         settings.defaultCaptionStyle
       );
       if (res.slides.length > 0) {
-        setSlides(res.slides);
-        setActiveSlideId(res.slides[0].id);
+        const allParsedSlides = [...res.slides];
+        stopPlayback();
+        setSlides(allParsedSlides);
+        setActiveSlideId(allParsedSlides[0].id);
+        setSelectedCharId(allParsedSlides[0].characters[0]?.id || null);
         setSlideTime(0);
         setShowAutoEdit(false);
         showToast(
           res.notice ||
-            `Built ${res.slides.length} slides using ${
+            `Built ${allParsedSlides.length} slides using ${
               res.usedSource === 'gemini' ? 'Gemini AI' : 'local parser'
             }.`
         );
