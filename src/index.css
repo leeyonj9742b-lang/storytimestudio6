@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-cream: #FAF7F2;
+  --color-sand: #E6DFD5;
+  --color-sand-dark: #D5CBBF;
+  --color-charcoal: #2D2A26;
+  --color-charcoal-muted: #6B645C;
+  --color-terracotta: #D97D6E;
+  --color-terracotta-dark: #C36455;
+  --color-sage: #7FA38D;
+  --color-sage-dark: #638872;
+  --color-honey: #E8B85F;
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #FAF7F2;
+    color: #2D2A26;
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  button, select, input, textarea {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #D97D6E;
+    outline-offset: 2px;
+  }
+}
+
+/* Custom cozy thin scrollbars */
+.cozy-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #D9CFC2 transparent;
+  overscroll-behavior: contain;
+}
+
+.cozy-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cozy-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cozy-scroll::-webkit-scrollbar-thumb {
+  background-color: #D9CFC2;
+  border-radius: 999px;
+}
+
+.cozy-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #C3B6A6;
+}
+
+/* Custom cozy range sliders */
+input[type="range"].cozy-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #EAE3D9;
+  cursor: pointer;
+}
+
+input[type="range"].cozy-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #D97D6E;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(45, 42, 38, 0.25);
+  transition: transform 140ms ease;
+}
+
+input[type="range"].cozy-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].cozy-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #D97D6E;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(45, 42, 38, 0.25);
+  transition: transform 140ms ease;
+}

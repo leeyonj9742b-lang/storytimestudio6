@@ -1,0 +1,6 @@
+{
+  "name": "Storytime Shorts Studio",
+  "description": "Standalone 9:16 flat-vector animated storytime shorts editor with character posing, AI script auto-editing, expressive voiceover, viral captions, and client-side video export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
