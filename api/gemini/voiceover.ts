@@ -76,23 +76,48 @@ function extractHttpStatus(err: unknown): number {
   return 500;
 }
 
+function isDailyQuotaLimit(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /per\s+day|requests\s+per\s+day|daily|retry\s+in\s+\d+h/i.test(msg);
+}
+
 function extractRetryAfterSeconds(err: unknown): number {
   const msg = err instanceof Error ? err.message : String(err ?? '');
-  const secMatch = msg.match(/retry\s+in\s+(\d+(?:\.\d+)?)\s*s/i);
-  if (secMatch) {
-    return Math.max(5, Math.min(90, Math.ceil(parseFloat(secMatch[1]))));
-  }
-  const minMatch = msg.match(/retry\s+in\s+(\d+)\s*m(?:in(?:ute)?s?)?/i);
-  if (minMatch) {
-    return Math.max(15, Math.min(90, parseInt(minMatch[1], 10) * 60));
+  const hmsMatch = msg.match(/retry\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (hmsMatch && (hmsMatch[1] || hmsMatch[2] || hmsMatch[3])) {
+    const h = hmsMatch[1] ? parseInt(hmsMatch[1], 10) : 0;
+    const m = hmsMatch[2] ? parseInt(hmsMatch[2], 10) : 0;
+    const s = hmsMatch[3] ? Math.ceil(parseFloat(hmsMatch[3])) : 0;
+    const total = h * 3600 + m * 60 + s;
+    if (total > 0) return total;
   }
   return 25;
 }
 
-function formatGeminiError(status: number, fallback: string, retryAfterSeconds?: number): string {
+function formatWaitDuration(seconds: number): string {
+  if (seconds >= 3600) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.ceil((seconds % 3600) / 60);
+    return m > 0 ? `~${h}h ${m}m` : `~${h}h`;
+  }
+  if (seconds >= 60) {
+    return `~${Math.ceil(seconds / 60)}m`;
+  }
+  return `~${seconds}s`;
+}
+
+function formatGeminiError(
+  status: number,
+  fallback: string,
+  retryAfterSeconds?: number,
+  dailyLimit?: boolean
+): string {
   if (status === 429) {
-    const waitHint = retryAfterSeconds ? `~${retryAfterSeconds}s` : 'a moment';
-    return `Gemini rate limit reached (3 requests/min on Free Tier). Please wait ${waitHint} and try again, or upgrade your API key tier.`;
+    const waitHint = retryAfterSeconds ? formatWaitDuration(retryAfterSeconds) : 'a moment';
+    if (dailyLimit) {
+      return `Gemini daily Free Tier limit reached (10 requests/day). Retry in ${waitHint}, switch to Free Unlimited voice in the Voice panel, or upgrade your API key tier.`;
+    }
+    return `Gemini rate limit reached (3 requests/min on Free Tier). Please wait ${waitHint} and try again, or switch to Free Unlimited voice.`;
   }
   if (status === 403) {
     return 'Gemini API permission denied (403). Please verify GEMINI_API_KEY in your server environment variables.';
@@ -205,18 +230,25 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
     });
   } catch (err) {
     const status = extractHttpStatus(err);
+    const dailyLimit = status === 429 && isDailyQuotaLimit(err);
     const retryAfterSeconds = status === 429 ? extractRetryAfterSeconds(err) : undefined;
-    console.error(
-      '[api/gemini/voiceover] error:',
+    console.warn(
+      '[api/gemini/voiceover]',
       status,
-      err instanceof Error ? err.message : 'Unknown error'
+      dailyLimit ? 'daily-quota-exceeded' : err instanceof Error ? err.message : 'Unknown error'
     );
     if (status === 429 && retryAfterSeconds) {
       res.setHeader('Retry-After', String(retryAfterSeconds));
     }
     res.status(status).json({
-      error: formatGeminiError(status, 'Failed to generate AI voiceover.', retryAfterSeconds),
+      error: formatGeminiError(
+        status,
+        'Failed to generate AI voiceover.',
+        retryAfterSeconds,
+        dailyLimit
+      ),
       rateLimited: status === 429,
+      dailyLimit,
       retryAfterSeconds,
     });
   }

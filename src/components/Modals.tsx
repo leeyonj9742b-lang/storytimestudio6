@@ -13,6 +13,7 @@ import type {
   AutoEditEngine,
   CaptionStyleId,
   ExportResult,
+  VoiceEngine,
   VoicePresetId,
 } from '../types/studio';
 import { CAPTION_STYLE_OPTIONS, SAMPLE_SCRIPT } from '../data/presets';
@@ -48,6 +49,20 @@ export function SettingsModal({
         </div>
 
         <div className="p-5 flex-1 min-h-0 overflow-y-auto cozy-scroll flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-bold text-[#2D2A26]">Voice Engine</label>
+            <select
+              value={draft.voiceEngine}
+              onChange={(e) =>
+                setDraft({ ...draft, voiceEngine: e.target.value as VoiceEngine })
+              }
+              className="w-full h-9 px-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD5] text-xs text-[#2D2A26]"
+            >
+              <option value="gemini">Gemini AI Voice (Ultra-Realistic + MP4 Audio)</option>
+              <option value="free_browser">Free Unlimited Girl Voice (No Limit • Live Preview)</option>
+            </select>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5 min-w-0">
               <label className="text-xs font-bold text-[#2D2A26]">AI Female Voice</label>

@@ -999,6 +999,7 @@ export interface VoiceGenResult {
   cached?: boolean;
   error?: string;
   rateLimited?: boolean;
+  dailyLimit?: boolean;
   retryAfterSeconds?: number;
 }
 
@@ -1045,15 +1046,18 @@ export async function generateSlideVoiceover(
           ? 'Voice API route (/api/gemini/voiceover) not found (404). Redeploy with the /api serverless functions enabled.'
           : `Gemini audio service returned HTTP ${res.status}.`;
       let rateLimited = res.status === 429;
+      let dailyLimit = false;
       let retryAfterSeconds: number | undefined;
       try {
         const errData = (await res.json()) as {
           error?: string;
           rateLimited?: boolean;
+          dailyLimit?: boolean;
           retryAfterSeconds?: number;
         };
         if (errData?.error) errMsg = errData.error;
         if (typeof errData?.rateLimited === 'boolean') rateLimited = errData.rateLimited;
+        if (typeof errData?.dailyLimit === 'boolean') dailyLimit = errData.dailyLimit;
         if (typeof errData?.retryAfterSeconds === 'number') {
           retryAfterSeconds = errData.retryAfterSeconds;
         }
@@ -1064,6 +1068,7 @@ export async function generateSlideVoiceover(
         ok: false,
         source: 'gemini',
         rateLimited,
+        dailyLimit,
         retryAfterSeconds,
         error: errMsg,
       };

@@ -312,7 +312,9 @@ export const EMOTION_OPTIONS: OptionItem<EmotionOverrideId>[] = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  voiceEngine: 'gemini',
   voicePreset: 'Aoede',
+  freeVoiceName: '',
   autoEditEngine: 'gemini',
   defaultCaptionStyle: 'terracotta',
   muted: false,

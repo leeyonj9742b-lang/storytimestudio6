@@ -32,10 +32,15 @@ export function loadSettings(): AppSettings {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const merged: AppSettings = {
+      voiceEngine:
+        parsed.voiceEngine === 'free_browser' || parsed.voiceEngine === 'gemini'
+          ? parsed.voiceEngine
+          : DEFAULT_SETTINGS.voiceEngine,
       voicePreset:
         parsed.voicePreset === 'Kore' || parsed.voicePreset === 'Aoede'
           ? parsed.voicePreset
           : DEFAULT_SETTINGS.voicePreset,
+      freeVoiceName: typeof parsed.freeVoiceName === 'string' ? parsed.freeVoiceName : '',
       autoEditEngine:
         parsed.autoEditEngine === 'local' || parsed.autoEditEngine === 'gemini'
           ? parsed.autoEditEngine
@@ -57,7 +62,9 @@ export function loadSettings(): AppSettings {
 export function saveSettings(settings: AppSettings): void {
   try {
     const sanitized: AppSettings = {
+      voiceEngine: settings.voiceEngine,
       voicePreset: settings.voicePreset,
+      freeVoiceName: settings.freeVoiceName || '',
       autoEditEngine: settings.autoEditEngine,
       defaultCaptionStyle: settings.defaultCaptionStyle,
       muted: settings.muted,

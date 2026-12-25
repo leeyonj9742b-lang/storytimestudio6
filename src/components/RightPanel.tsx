@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -9,6 +9,7 @@ import {
   Mic,
 } from 'lucide-react';
 import type {
+  AppSettings,
   BubbleTailDirection,
   CaptionStyleId,
   CharacterId,
@@ -16,7 +17,13 @@ import type {
   ExpressionId,
   OutfitId,
   Slide,
+  VoiceEngine,
+  VoicePresetId,
 } from '../types/studio';
+import {
+  getRankedFemaleVoices,
+  type RankedVoiceOption,
+} from '../services/freeVoiceEngine';
 import {
   CAPTION_STYLE_OPTIONS,
   CHARACTER_OPTIONS,
@@ -66,22 +73,27 @@ function AccordionSection({ title, open, onToggle, badge, children }: AccordionS
 
 interface RightPanelProps {
   slide: Slide;
+  settings: AppSettings;
   collapsed: boolean;
   isGeneratingSlideVoice: boolean;
   onToggleCollapse: () => void;
   onUpdateSlide: (patch: Partial<Slide>) => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onGenerateSlideVoice: () => void;
 }
 
 export function RightPanel({
   slide,
+  settings,
   collapsed,
   isGeneratingSlideVoice,
   onToggleCollapse,
   onUpdateSlide,
+  onUpdateSettings,
   onGenerateSlideVoice,
 }: RightPanelProps) {
   const [tab, setTab] = useState<'voice' | 'hud'>('voice');
+  const [freeVoices, setFreeVoices] = useState<RankedVoiceOption[]>([]);
   const [sections, setSections] = useState({
     dialogue: true,
     captions: true,
@@ -92,6 +104,17 @@ export function RightPanel({
     hudRibbon: true,
     hudMeters: true,
   });
+
+  useEffect(() => {
+    const refreshVoices = () => setFreeVoices(getRankedFemaleVoices());
+    refreshVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener('voiceschanged', refreshVoices);
+      };
+    }
+  }, []);
 
   const toggleSection = (key: keyof typeof sections) =>
     setSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -193,6 +216,67 @@ export function RightPanel({
                 </div>
               </div>
 
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-[#6B645C]">Voice Engine</label>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F2ECE3] border border-[#E6DFD5]">
+                  {(
+                    [
+                      { id: 'gemini' as VoiceEngine, label: 'Gemini AI' },
+                      { id: 'free_browser' as VoiceEngine, label: 'Free Unlimited' },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ voiceEngine: opt.id })}
+                      className={`h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        settings.voiceEngine === opt.id
+                          ? 'bg-[#FFFFFF] text-[#2D2A26] shadow-xs'
+                          : 'text-[#6B645C] hover:text-[#2D2A26]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {settings.voiceEngine === 'free_browser' ? (
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-semibold text-[#6B645C]">
+                    Girl Voice (No Limit)
+                  </label>
+                  <select
+                    value={settings.freeVoiceName}
+                    onChange={(e) => onUpdateSettings({ freeVoiceName: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD5] text-xs text-[#2D2A26]"
+                  >
+                    <option value="">Auto (Best Girl Voice)</option>
+                    {freeVoices.map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-semibold text-[#6B645C]">
+                    AI Female Voice Preset
+                  </label>
+                  <select
+                    value={settings.voicePreset}
+                    onChange={(e) =>
+                      onUpdateSettings({ voicePreset: e.target.value as VoicePresetId })
+                    }
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD5] text-xs text-[#2D2A26]"
+                  >
+                    <option value="Aoede">Aoede (Bright / Expressive)</option>
+                    <option value="Kore">Kore (Warm / Storyteller)</option>
+                  </select>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[#2D2A26]">Dialogue / Narration</label>
                 <textarea
@@ -215,8 +299,28 @@ export function RightPanel({
                 ) : (
                   <Mic className="w-3.5 h-3.5" />
                 )}
-                <span>{isGeneratingSlideVoice ? 'Generating Voice…' : 'Generate Slide Voice'}</span>
+                <span>
+                  {isGeneratingSlideVoice
+                    ? 'Generating Voice…'
+                    : settings.voiceEngine === 'free_browser'
+                    ? 'Preview Free Girl Voice'
+                    : 'Generate Slide Voice'}
+                </span>
               </button>
+
+              {settings.voiceEngine === 'free_browser' ? (
+                <p className="text-[11px] leading-relaxed text-[#6B645C]">
+                  Unlimited instant preview that reacts to keywords &amp; emotion. For baked-in studio audio inside MP4 exports, switch back to Gemini AI.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ voiceEngine: 'free_browser' })}
+                  className="text-[11px] font-semibold text-[#D97D6E] hover:underline text-left cursor-pointer"
+                >
+                  Hit the Gemini limit? Switch to Free Unlimited voice
+                </button>
+              )}
             </AccordionSection>
 
             <AccordionSection

@@ -21,6 +21,12 @@ import {
   autoEditScriptWithGemini,
   generateSlideVoiceover,
 } from './services/geminiService';
+import {
+  estimateFreeVoiceDuration,
+  getFreeVoiceDisplayName,
+  speakFreeVoice,
+  stopFreeVoice,
+} from './services/freeVoiceEngine';
 import { exportEpisodeVideo } from './services/videoExporter';
 import { TopBar } from './components/TopBar';
 import { LeftPanel } from './components/LeftPanel';
@@ -107,18 +113,25 @@ export default function App() {
   const stopPlayback = useCallback(() => {
     setIsPlaying(false);
     stopActiveAudio();
+    stopFreeVoice();
   }, []);
 
   const triggerSlideAudio = useCallback(
     (slide: Slide) => {
+      stopActiveAudio();
+      stopFreeVoice();
       if (settings.muted) return;
       playEffectSfx(slide.effect, false);
+      if (settings.voiceEngine === 'free_browser') {
+        speakFreeVoice(slide, settings.freeVoiceName);
+        return;
+      }
       const cached = getCachedSlideVoice(slide, settings.voicePreset);
       if (cached) {
         playAudioBuffer(cached.audioBuffer, false);
       }
     },
-    [settings.muted, settings.voicePreset]
+    [settings.muted, settings.voiceEngine, settings.voicePreset, settings.freeVoiceName]
   );
 
   const playSlide = useCallback(() => {
@@ -166,6 +179,7 @@ export default function App() {
         setSlideTime(0);
         setIsPlaying(false);
         stopActiveAudio();
+        stopFreeVoice();
         if (fullscreen) setFullscreen(false);
         return;
       }
@@ -382,9 +396,22 @@ export default function App() {
     }
   };
 
-  // Voice generation for single slide
+  // Voice generation for single slide (Gemini AI or instant Unlimited Free Girl Voice)
   const handleGenerateSlideVoice = async () => {
     if (!activeSlide) return;
+    if (settings.voiceEngine === 'free_browser') {
+      const est = estimateFreeVoiceDuration(activeSlide);
+      updateActiveSlide({ duration: est });
+      const ok = speakFreeVoice(activeSlide, settings.freeVoiceName);
+      if (ok) {
+        const label = getFreeVoiceDisplayName(settings.freeVoiceName);
+        showToast(`Playing free girl voice (${label}, ${est.toFixed(1)}s — unlimited!).`);
+      } else {
+        showToast('Your browser does not support free speech synthesis.');
+      }
+      return;
+    }
+
     setIsGeneratingSlideVoice(true);
     try {
       const res = await generateSlideVoiceover(activeSlide, settings.voicePreset);
@@ -404,9 +431,18 @@ export default function App() {
     }
   };
 
-  // Voice generation for all slides (paces Free Tier 3 RPM cleanly with single wait-and-retry)
+  // Voice generation for all slides (paces Free Tier 3 RPM cleanly in Gemini mode; instant in Free Unlimited mode)
   const handleGenerateAllVoices = async () => {
     if (isGeneratingAllVoices) return;
+    if (settings.voiceEngine === 'free_browser') {
+      const updated = slides.map((s) =>
+        s.dialogue.trim() ? { ...s, duration: estimateFreeVoiceDuration(s) } : s
+      );
+      setSlides(updated);
+      showToast('All slides synced for Free Unlimited girl voice — press Play Episode!');
+      return;
+    }
+
     setIsGeneratingAllVoices(true);
     let generatedCount = 0;
     let cachedCount = 0;
@@ -423,7 +459,17 @@ export default function App() {
 
         let res = await generateSlideVoiceover(s, settings.voicePreset);
 
-        // If Free Tier rate limit hits, wait cleanly with live countdown and retry once
+        // If Free Tier daily limit (10 req/day) hits, stop immediately without retrying
+        if (res.dailyLimit) {
+          stoppedWithError = true;
+          showToast(
+            res.error ||
+              'Gemini daily Free Tier limit reached (10/day). Switch to Free Unlimited voice or upgrade your API key tier.'
+          );
+          break;
+        }
+
+        // If Free Tier per-minute rate limit hits, wait cleanly with live countdown and retry once
         if (res.rateLimited) {
           const waitSec = Math.max(5, Math.min(65, (res.retryAfterSeconds ?? 25) + 2));
           for (let rem = waitSec; rem > 0; rem--) {
@@ -437,7 +483,10 @@ export default function App() {
         if (res.rateLimited) {
           stoppedWithError = true;
           showToast(
-            `Rate limit reached (${generatedCount + cachedCount}/${updatedSlides.length} ready). Wait a moment and click again — finished slides are cached!`
+            res.dailyLimit
+              ? res.error ||
+                  'Gemini daily Free Tier limit reached (10/day). Switch to Free Unlimited voice or upgrade your API key tier.'
+              : `Rate limit reached (${generatedCount + cachedCount}/${updatedSlides.length} ready). Wait a moment and click again — finished slides are cached!`
           );
           break;
         }
@@ -583,10 +632,12 @@ export default function App() {
 
         <RightPanel
           slide={activeSlide}
+          settings={settings}
           collapsed={rightCollapsed}
           isGeneratingSlideVoice={isGeneratingSlideVoice}
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
           onUpdateSlide={updateActiveSlide}
+          onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
           onGenerateSlideVoice={handleGenerateSlideVoice}
         />
       </div>

@@ -97,6 +97,8 @@ export type CaptionStyleId = 'terracotta' | 'honey' | 'charcoal';
 
 export type VoicePresetId = 'Aoede' | 'Kore';
 
+export type VoiceEngine = 'gemini' | 'free_browser';
+
 export type AutoEditEngine = 'gemini' | 'local';
 
 export type EmotionOverrideId =
@@ -219,7 +221,9 @@ export interface Slide {
 }
 
 export interface AppSettings {
+  voiceEngine: VoiceEngine;
   voicePreset: VoicePresetId;
+  freeVoiceName: string;
   autoEditEngine: AutoEditEngine;
   defaultCaptionStyle: CaptionStyleId;
   muted: boolean;
