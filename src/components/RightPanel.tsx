@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -7,6 +7,9 @@ import {
   Loader2,
   MessageSquareQuote,
   Mic,
+  Square,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -24,6 +27,7 @@ import {
   getRankedFemaleVoices,
   type RankedVoiceOption,
 } from '../services/freeVoiceEngine';
+import { getCachedSlideVoice } from '../services/audioEngine';
 import {
   CAPTION_STYLE_OPTIONS,
   CHARACTER_OPTIONS,
@@ -80,6 +84,9 @@ interface RightPanelProps {
   onUpdateSlide: (patch: Partial<Slide>) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onGenerateSlideVoice: () => void;
+  onUploadSlideAudio: (file: File) => void;
+  onRecordedSlideAudio: (blob: Blob) => void;
+  onClearSlideVoice: () => void;
 }
 
 export function RightPanel({
@@ -91,9 +98,17 @@ export function RightPanel({
   onUpdateSlide,
   onUpdateSettings,
   onGenerateSlideVoice,
+  onUploadSlideAudio,
+  onRecordedSlideAudio,
+  onClearSlideVoice,
 }: RightPanelProps) {
   const [tab, setTab] = useState<'voice' | 'hud'>('voice');
   const [freeVoices, setFreeVoices] = useState<RankedVoiceOption[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
   const [sections, setSections] = useState({
     dialogue: true,
     captions: true,
@@ -104,6 +119,62 @@ export function RightPanel({
     hudRibbon: true,
     hudMeters: true,
   });
+
+  useEffect(() => {
+    return () => {
+      try {
+        recorderRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const toggleRecording = async () => {
+    setMicError(null);
+    if (isRecording) {
+      try {
+        recorderRef.current?.stop();
+      } catch {
+        setIsRecording(false);
+      }
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone recording is not available in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        setIsRecording(false);
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          onRecordedSlideAudio(blob);
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setMicError('Microphone permission denied. Allow mic access to record.');
+    }
+  };
+
+  const cachedAudio = getCachedSlideVoice(slide, settings.voicePreset);
 
   useEffect(() => {
     const refreshVoices = () => setFreeVoices(getRankedFemaleVoices());
@@ -308,18 +379,75 @@ export function RightPanel({
                 </span>
               </button>
 
+              {cachedAudio && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#EEF5F0] border border-[#CBE0D2] text-[11px] font-semibold text-[#3C5C47]">
+                  <span className="truncate">
+                    Audio ready ({cachedAudio.duration.toFixed(1)}s •{' '}
+                    {cachedAudio.source === 'gemini' ? 'Gemini AI' : 'Custom'})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearSlideVoice}
+                    title="Remove audio from this slide"
+                    className="p-1 rounded-lg hover:bg-[#DDECE2] text-[#3C5C47] cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-[#6B645C]">
+                  Free Own / External Voice (Unlimited • MP4 Ready)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => audioFileInputRef.current?.click()}
+                    className="h-9 px-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F2ECE3] border border-[#E6DFD5] text-[#2D2A26] text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#D97D6E] shrink-0" />
+                    <span className="truncate">Upload Audio</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleRecording}
+                    className={`h-9 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      isRecording
+                        ? 'bg-[#D9534F] border-[#C13E3A] text-white'
+                        : 'bg-[#FAF7F2] hover:bg-[#F2ECE3] border-[#E6DFD5] text-[#2D2A26]'
+                    }`}
+                  >
+                    {isRecording ? (
+                      <Square className="w-3.5 h-3.5 shrink-0 fill-current" />
+                    ) : (
+                      <Mic className="w-3.5 h-3.5 text-[#D97D6E] shrink-0" />
+                    )}
+                    <span className="truncate">{isRecording ? 'Stop Rec' : 'Record Mic'}</span>
+                  </button>
+                </div>
+                <input
+                  ref={audioFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadSlideAudio(file);
+                    e.target.value = '';
+                  }}
+                />
+                {micError && <p className="text-[11px] text-[#C13E3A]">{micError}</p>}
+              </div>
+
               {settings.voiceEngine === 'free_browser' ? (
                 <p className="text-[11px] leading-relaxed text-[#6B645C]">
-                  Unlimited instant preview that reacts to keywords &amp; emotion. For baked-in studio audio inside MP4 exports, switch back to Gemini AI.
+                  Browser speech preview is instant &amp; unlimited. For realistic MP4 audio, upload/record a clip above or use 1-Shot Gemini AI (<strong>Generate All Voices</strong>).
                 </p>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ voiceEngine: 'free_browser' })}
-                  className="text-[11px] font-semibold text-[#D97D6E] hover:underline text-left cursor-pointer"
-                >
-                  Hit the Gemini limit? Switch to Free Unlimited voice
-                </button>
+                <p className="text-[11px] leading-relaxed text-[#6B645C]">
+                  Tip: <strong>Generate All Voices</strong> (top bar) packs your entire episode into <strong>1 single Gemini request</strong>—10× more free realistic girl voice per day!
+                </p>
               )}
             </AccordionSection>
 

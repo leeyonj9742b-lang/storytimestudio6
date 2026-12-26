@@ -59,6 +59,204 @@ export function storeCachedVoice(entry: VoiceCacheEntry): void {
   voiceCache.set(entry.key, entry);
 }
 
+export function clearSlideVoiceCache(slide: Slide): void {
+  const prefix = `${slide.id}::`;
+  for (const [k, entry] of voiceCache.entries()) {
+    if (k.startsWith(prefix)) {
+      if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
+      voiceCache.delete(k);
+    }
+  }
+}
+
+export function audioBufferToWavBlob(buffer: AudioBuffer): Blob {
+  const sampleRate = buffer.sampleRate;
+  const numFrames = buffer.length;
+  const numChannels = buffer.numberOfChannels;
+  const pcmBytes = new Uint8Array(numFrames * 2);
+  const view = new DataView(pcmBytes.buffer);
+
+  for (let i = 0; i < numFrames; i++) {
+    let sample = 0;
+    for (let ch = 0; ch < numChannels; ch++) {
+      sample += buffer.getChannelData(ch)[i];
+    }
+    sample /= Math.max(1, numChannels);
+    const clamped = Math.max(-1, Math.min(1, sample));
+    const int16 = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    view.setInt16(i * 2, Math.round(int16), true);
+  }
+
+  const wavBytes = wrapPcmInWav(pcmBytes, sampleRate, 1);
+  const copy = wavBytes.buffer.slice(
+    wavBytes.byteOffset,
+    wavBytes.byteOffset + wavBytes.byteLength
+  ) as ArrayBuffer;
+  return new Blob([copy], { type: 'audio/wav' });
+}
+
+/**
+ * Slices a single full-episode AudioBuffer into N per-slide AudioBuffers using
+ * adaptive RMS silence-gap detection aligned around word-weighted expected boundaries.
+ */
+export function sliceAudioBufferIntoSegments(
+  fullBuffer: AudioBuffer,
+  weights: number[]
+): AudioBuffer[] {
+  const n = weights.length;
+  if (n <= 0) return [];
+  if (n === 1) return [fullBuffer];
+
+  const sr = fullBuffer.sampleRate;
+  const totalSamples = fullBuffer.length;
+  const totalWeight = weights.reduce((acc, w) => acc + Math.max(1, w), 0);
+
+  // Mix to mono energy envelope in 20ms frames
+  const frameLen = Math.max(128, Math.floor(sr * 0.02));
+  const frameCount = Math.max(1, Math.floor(totalSamples / frameLen));
+  const rms = new Float32Array(frameCount);
+  const ch0 = fullBuffer.getChannelData(0);
+  const ch1 = fullBuffer.numberOfChannels > 1 ? fullBuffer.getChannelData(1) : null;
+
+  let peakRms = 0;
+  for (let f = 0; f < frameCount; f++) {
+    const start = f * frameLen;
+    const end = Math.min(totalSamples, start + frameLen);
+    let sumSq = 0;
+    for (let i = start; i < end; i++) {
+      const s = ch1 ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
+      sumSq += s * s;
+    }
+    const val = Math.sqrt(sumSq / Math.max(1, end - start));
+    rms[f] = val;
+    if (val > peakRms) peakRms = val;
+  }
+
+  // Adaptive quiet threshold to locate inter-scene pauses
+  const silenceThreshold = Math.max(0.008, peakRms * 0.085);
+  interface Gap {
+    midFrame: number;
+    lengthFrames: number;
+  }
+  const gaps: Gap[] = [];
+  let runStart = -1;
+  for (let f = 0; f < frameCount; f++) {
+    if (rms[f] <= silenceThreshold) {
+      if (runStart === -1) runStart = f;
+    } else if (runStart !== -1) {
+      const len = f - runStart;
+      if (len >= 5) {
+        // >= 100ms quiet valley
+        gaps.push({ midFrame: Math.floor((runStart + f) / 2), lengthFrames: len });
+      }
+      runStart = -1;
+    }
+  }
+
+  const splitFrames: number[] = [0];
+  let cumWeight = 0;
+  const minFramesPerSlide = Math.max(25, Math.floor(0.55 / 0.02));
+
+  for (let b = 0; b < n - 1; b++) {
+    cumWeight += Math.max(1, weights[b]);
+    const estFrame = Math.floor((cumWeight / totalWeight) * frameCount);
+    const prevFrame = splitFrames[splitFrames.length - 1];
+    const remainingSlides = n - 1 - b;
+    const minAllowed = prevFrame + minFramesPerSlide;
+    const maxAllowed = Math.max(minAllowed, frameCount - remainingSlides * minFramesPerSlide);
+
+    const windowRadius = Math.max(30, Math.floor(frameCount * 0.16));
+    const winStart = Math.max(minAllowed, estFrame - windowRadius);
+    const winEnd = Math.min(maxAllowed, estFrame + windowRadius);
+
+    // Pick best quiet gap inside search window (balances pause length & closeness to estFrame)
+    let bestFrame = -1;
+    let bestScore = -Infinity;
+    for (const g of gaps) {
+      if (g.midFrame < winStart || g.midFrame > winEnd) continue;
+      const distPenalty = Math.abs(g.midFrame - estFrame) / Math.max(1, windowRadius);
+      const lengthBonus = Math.min(1.6, g.lengthFrames / 22);
+      const score = lengthBonus - distPenalty * 0.95;
+      if (score > bestScore) {
+        bestScore = score;
+        bestFrame = g.midFrame;
+      }
+    }
+
+    // Fallback: lowest-energy 60ms window near estFrame so we never cut a loud syllable
+    if (bestFrame === -1) {
+      let lowestEnergy = Infinity;
+      let lowestFrame = Math.max(minAllowed, Math.min(maxAllowed, estFrame));
+      for (let f = winStart; f <= winEnd; f++) {
+        const e =
+          rms[Math.max(0, f - 1)] +
+          rms[f] +
+          rms[Math.min(frameCount - 1, f + 1)];
+        if (e < lowestEnergy) {
+          lowestEnergy = e;
+          lowestFrame = f;
+        }
+      }
+      bestFrame = lowestFrame;
+    }
+
+    splitFrames.push(bestFrame);
+  }
+  splitFrames.push(frameCount);
+
+  const ctx = getSharedAudioContext();
+  const fadeSamples = Math.min(Math.floor(sr * 0.012), 512);
+  const segments: AudioBuffer[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const startSample = splitFrames[i] * frameLen;
+    const endSample =
+      i === n - 1 ? totalSamples : Math.min(totalSamples, splitFrames[i + 1] * frameLen);
+    const len = Math.max(1, endSample - startSample);
+    const seg = ctx.createBuffer(fullBuffer.numberOfChannels, len, sr);
+    for (let ch = 0; ch < fullBuffer.numberOfChannels; ch++) {
+      const src = fullBuffer.getChannelData(ch);
+      const dst = seg.getChannelData(ch);
+      for (let k = 0; k < len; k++) {
+        let gain = 1;
+        if (k < fadeSamples) gain = k / fadeSamples;
+        else if (k > len - fadeSamples) gain = (len - k) / fadeSamples;
+        dst[k] = src[startSample + k] * gain;
+      }
+    }
+    segments.push(seg);
+  }
+
+  return segments;
+}
+
+/**
+ * Imports any user-uploaded audio file (MP3/WAV/M4A/WebM) or mic recording blob into the
+ * slide's voice cache so it plays live and bakes directly into MP4 exports.
+ */
+export async function importAudioBlobForSlide(
+  slide: Slide,
+  voicePreset: VoicePresetId,
+  blob: Blob
+): Promise<{ duration: number }> {
+  const arrayBuf = await blob.arrayBuffer();
+  const ctx = getSharedAudioContext();
+  const audioBuffer = await ctx.decodeAudioData(arrayBuf.slice(0));
+  const wavBlob = audioBufferToWavBlob(audioBuffer);
+  const objectUrl = URL.createObjectURL(wavBlob);
+  const key = buildVoiceCacheKey(slide, voicePreset, resolveSlideVoiceTone(slide));
+  clearSlideVoiceCache(slide);
+  storeCachedVoice({
+    key,
+    audioBuffer,
+    wavBlob,
+    objectUrl,
+    duration: Math.max(0.8, audioBuffer.duration),
+    source: 'browser',
+  });
+  return { duration: Math.max(0.8, audioBuffer.duration) };
+}
+
 export function base64ToUint8Array(base64: string): Uint8Array {
   const bin = atob(base64);
   const bytes = new Uint8Array(bin.length);

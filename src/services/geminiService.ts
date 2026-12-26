@@ -29,9 +29,12 @@ import {
   TRANSITION_OPTIONS,
 } from '../data/presets';
 import {
+  audioBufferToWavBlob,
   buildVoiceCacheKey,
   decodeGeminiAudioBase64,
   getCachedVoice,
+  resolveSlideVoiceTone,
+  sliceAudioBufferIntoSegments,
   storeCachedVoice,
 } from './audioEngine';
 
@@ -1104,6 +1107,176 @@ export async function generateSlideVoiceover(
       ok: false,
       source: 'gemini',
       error: err instanceof Error ? err.message : 'Failed to generate AI voiceover.',
+    };
+  }
+}
+
+export interface EpisodeVoiceGenResult {
+  ok: boolean;
+  count: number;
+  cachedCount: number;
+  durations: Record<string, number>;
+  error?: string;
+  rateLimited?: boolean;
+  dailyLimit?: boolean;
+  retryAfterSeconds?: number;
+}
+
+/**
+ * Packs ALL uncached slide lines into ONE single Gemini TTS request (stretching Google's
+ * Free Tier 10 req/day quota from 10 lines/day to ~10 FULL EPISODES/day!), then slices the
+ * returned WAV AudioBuffer into per-slide clips at natural silence gaps.
+ */
+export async function generateEpisodeVoiceoverOneShot(
+  slides: Slide[],
+  voicePreset: VoicePresetId
+): Promise<EpisodeVoiceGenResult> {
+  const spoken = slides.filter((s) => s.dialogue.trim().length > 0);
+  if (spoken.length === 0) {
+    return {
+      ok: false,
+      count: 0,
+      cachedCount: 0,
+      durations: {},
+      error: 'No dialogue lines found on any slide.',
+    };
+  }
+
+  const durations: Record<string, number> = {};
+  const uncached: Slide[] = [];
+  let cachedCount = 0;
+
+  for (const s of spoken) {
+    const key = buildVoiceCacheKey(s, voicePreset, resolveSlideVoiceTone(s));
+    const hit = getCachedVoice(key);
+    if (hit) {
+      durations[s.id] = hit.duration;
+      cachedCount++;
+    } else {
+      uncached.push(s);
+    }
+  }
+
+  if (uncached.length === 0) {
+    return { ok: true, count: 0, cachedCount, durations };
+  }
+
+  // Build one cohesive multi-paragraph episode script with clean silent pauses between scenes
+  const combinedText = uncached.map((s) => s.dialogue.trim()).join('\n\n\n');
+  if (combinedText.length > 5900) {
+    return {
+      ok: false,
+      count: 0,
+      cachedCount,
+      durations,
+      error: 'Episode script is too long for a single voice call (max ~5,900 characters). Generate slides individually or shorten a few lines.',
+    };
+  }
+
+  const actingDirection =
+    "Read each paragraph as a separate short storytime scene line in a lively, cheerful, expressive young woman's voice with natural emotion (excited on '!', dramatic on twists, soft on emotional lines). Leave a clear 0.9-second silent pause between each paragraph. Do NOT speak any scene numbers or labels.";
+
+  try {
+    const res = await fetch('/api/gemini/voiceover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: combinedText,
+        voicePreset,
+        actingDirection,
+      }),
+    });
+
+    if (!res.ok) {
+      let errMsg =
+        res.status === 404
+          ? 'Voice API route (/api/gemini/voiceover) not found (404). Redeploy with the /api serverless functions enabled.'
+          : `Gemini audio service returned HTTP ${res.status}.`;
+      let rateLimited = res.status === 429;
+      let dailyLimit = false;
+      let retryAfterSeconds: number | undefined;
+      try {
+        const errData = (await res.json()) as {
+          error?: string;
+          rateLimited?: boolean;
+          dailyLimit?: boolean;
+          retryAfterSeconds?: number;
+        };
+        if (errData?.error) errMsg = errData.error;
+        if (typeof errData?.rateLimited === 'boolean') rateLimited = errData.rateLimited;
+        if (typeof errData?.dailyLimit === 'boolean') dailyLimit = errData.dailyLimit;
+        if (typeof errData?.retryAfterSeconds === 'number') {
+          retryAfterSeconds = errData.retryAfterSeconds;
+        }
+      } catch {
+        // ignore JSON parse errors
+      }
+      return {
+        ok: false,
+        count: 0,
+        cachedCount,
+        durations,
+        rateLimited,
+        dailyLimit,
+        retryAfterSeconds,
+        error: errMsg,
+      };
+    }
+
+    const data = (await res.json()) as {
+      audioBase64?: string;
+      mimeType?: string;
+    };
+    if (!data?.audioBase64) {
+      return {
+        ok: false,
+        count: 0,
+        cachedCount,
+        durations,
+        error: 'No audio bytes returned by Gemini.',
+      };
+    }
+
+    const decoded = await decodeGeminiAudioBase64(data.audioBase64, data.mimeType || 'audio/wav');
+    const weights = uncached.map((s) => {
+      const txt = s.dialogue.trim();
+      const words = txt.split(/\s+/).filter(Boolean).length;
+      const punctBonus = (txt.match(/[.!?…—]/g) || []).length * 0.8;
+      return Math.max(2, words + punctBonus);
+    });
+
+    const segments = sliceAudioBufferIntoSegments(decoded.audioBuffer, weights);
+    for (let i = 0; i < uncached.length; i++) {
+      const slide = uncached[i];
+      const segBuf = segments[i] || decoded.audioBuffer;
+      const wavBlob = audioBufferToWavBlob(segBuf);
+      const objectUrl = URL.createObjectURL(wavBlob);
+      const key = buildVoiceCacheKey(slide, voicePreset, resolveSlideVoiceTone(slide));
+      const dur = Math.max(1.0, segBuf.duration);
+      storeCachedVoice({
+        key,
+        audioBuffer: segBuf,
+        wavBlob,
+        objectUrl,
+        duration: dur,
+        source: 'gemini',
+      });
+      durations[slide.id] = dur;
+    }
+
+    return {
+      ok: true,
+      count: uncached.length,
+      cachedCount,
+      durations,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      cachedCount,
+      durations,
+      error: err instanceof Error ? err.message : 'Failed to generate episode voiceover.',
     };
   }
 }

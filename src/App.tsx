@@ -12,13 +12,16 @@ import {
 } from './data/presets';
 import { loadSettings, loadSlides, saveSettings, saveSlides } from './services/storage';
 import {
+  clearSlideVoiceCache,
   getCachedSlideVoice,
+  importAudioBlobForSlide,
   playAudioBuffer,
   playEffectSfx,
   stopActiveAudio,
 } from './services/audioEngine';
 import {
   autoEditScriptWithGemini,
+  generateEpisodeVoiceoverOneShot,
   generateSlideVoiceover,
 } from './services/geminiService';
 import {
@@ -431,7 +434,53 @@ export default function App() {
     }
   };
 
-  // Voice generation for all slides (paces Free Tier 3 RPM cleanly in Gemini mode; instant in Free Unlimited mode)
+  // Upload any external audio clip (CapCut / ElevenLabs / phone voice memo) to the active slide
+  const handleUploadSlideAudio = async (file: File) => {
+    if (!activeSlide) return;
+    try {
+      const { duration } = await importAudioBlobForSlide(activeSlide, settings.voicePreset, file);
+      const synced = Math.max(1.2, Math.min(20, Math.round((duration + 0.25) * 10) / 10));
+      updateActiveSlide({ duration: synced });
+      const cached = getCachedSlideVoice(activeSlide, settings.voicePreset);
+      if (cached && !settings.muted) {
+        stopActiveAudio();
+        stopFreeVoice();
+        playAudioBuffer(cached.audioBuffer, false);
+      }
+      showToast(`Attached "${file.name}" (${duration.toFixed(1)}s) — ready for MP4 export!`);
+    } catch {
+      showToast('Could not decode that audio file. Try MP3, WAV, or M4A.');
+    }
+  };
+
+  // Attach a freshly recorded browser mic clip to the active slide
+  const handleRecordedSlideAudio = async (blob: Blob) => {
+    if (!activeSlide) return;
+    try {
+      const { duration } = await importAudioBlobForSlide(activeSlide, settings.voicePreset, blob);
+      const synced = Math.max(1.2, Math.min(20, Math.round((duration + 0.25) * 10) / 10));
+      updateActiveSlide({ duration: synced });
+      const cached = getCachedSlideVoice(activeSlide, settings.voicePreset);
+      if (cached && !settings.muted) {
+        stopActiveAudio();
+        stopFreeVoice();
+        playAudioBuffer(cached.audioBuffer, false);
+      }
+      showToast(`Saved your voice recording (${duration.toFixed(1)}s) — included in MP4 export!`);
+    } catch {
+      showToast('Could not save microphone recording.');
+    }
+  };
+
+  const handleClearSlideVoice = () => {
+    if (!activeSlide) return;
+    clearSlideVoiceCache(activeSlide);
+    stopActiveAudio();
+    showToast('Cleared audio clip from this slide.');
+  };
+
+  // Voice generation for all slides:
+  // Uses 1 SINGLE Gemini TTS request for the whole episode (10x Free Tier quota!) and slices per scene.
   const handleGenerateAllVoices = async () => {
     if (isGeneratingAllVoices) return;
     if (settings.voiceEngine === 'free_browser') {
@@ -439,80 +488,39 @@ export default function App() {
         s.dialogue.trim() ? { ...s, duration: estimateFreeVoiceDuration(s) } : s
       );
       setSlides(updated);
-      showToast('All slides synced for Free Unlimited girl voice — press Play Episode!');
+      showToast('All slides synced for Browser Speech — press Play Episode!');
       return;
     }
 
     setIsGeneratingAllVoices(true);
-    let generatedCount = 0;
-    let cachedCount = 0;
-    let stoppedWithError = false;
-
-    const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+    setVoiceGenProgress('1-Shot Episode…');
 
     try {
-      const updatedSlides = [...slides];
-      for (let i = 0; i < updatedSlides.length; i++) {
-        const s = updatedSlides[i];
-        if (!s.dialogue.trim()) continue;
-        setVoiceGenProgress(`${i + 1}/${updatedSlides.length}`);
+      const res = await generateEpisodeVoiceoverOneShot(slides, settings.voicePreset);
 
-        let res = await generateSlideVoiceover(s, settings.voicePreset);
-
-        // If Free Tier daily limit (10 req/day) hits, stop immediately without retrying
-        if (res.dailyLimit) {
-          stoppedWithError = true;
-          showToast(
-            res.error ||
-              'Gemini daily Free Tier limit reached (10/day). Switch to Free Unlimited voice or upgrade your API key tier.'
-          );
-          break;
-        }
-
-        // If Free Tier per-minute rate limit hits, wait cleanly with live countdown and retry once
-        if (res.rateLimited) {
-          const waitSec = Math.max(5, Math.min(65, (res.retryAfterSeconds ?? 25) + 2));
-          for (let rem = waitSec; rem > 0; rem--) {
-            setVoiceGenProgress(`Wait ${rem}s (${i + 1}/${updatedSlides.length})`);
-            await sleep(1000);
-          }
-          setVoiceGenProgress(`${i + 1}/${updatedSlides.length}`);
-          res = await generateSlideVoiceover(s, settings.voicePreset);
-        }
-
-        if (res.rateLimited) {
-          stoppedWithError = true;
-          showToast(
-            res.dailyLimit
-              ? res.error ||
-                  'Gemini daily Free Tier limit reached (10/day). Switch to Free Unlimited voice or upgrade your API key tier.'
-              : `Rate limit reached (${generatedCount + cachedCount}/${updatedSlides.length} ready). Wait a moment and click again — finished slides are cached!`
-          );
-          break;
-        }
-
-        if (res.ok && res.duration) {
-          updatedSlides[i] = {
-            ...s,
-            duration: Math.max(1.5, Math.min(12, Math.round((res.duration + 0.35) * 10) / 10)),
-          };
-          setSlides([...updatedSlides]);
-          if (res.cached) cachedCount++;
-          else {
-            generatedCount++;
-            // Brief spacing between uncached API calls
-            if (i < updatedSlides.length - 1) {
-              await sleep(1200);
-            }
-          }
-        } else if (res.error) {
-          stoppedWithError = true;
-          showToast(res.error);
-          break;
-        }
+      if (Object.keys(res.durations).length > 0) {
+        setSlides((prev) =>
+          prev.map((s) => {
+            const d = res.durations[s.id];
+            if (!d) return s;
+            return {
+              ...s,
+              duration: Math.max(1.5, Math.min(14, Math.round((d + 0.3) * 10) / 10)),
+            };
+          })
+        );
       }
-      if (!stoppedWithError && (generatedCount > 0 || cachedCount > 0)) {
-        showToast(`Voices ready: ${generatedCount} new, ${cachedCount} cached.`);
+
+      if (res.ok) {
+        if (res.count === 0 && res.cachedCount > 0) {
+          showToast(`All ${res.cachedCount} slide voices are already cached and ready!`);
+        } else {
+          showToast(
+            `Ready! Generated ${res.count} realistic ${settings.voicePreset} scenes in just 1 request (saves your daily quota!).`
+          );
+        }
+      } else {
+        showToast(res.error || 'Could not generate episode voiceover.');
       }
     } finally {
       setIsGeneratingAllVoices(false);
@@ -639,6 +647,9 @@ export default function App() {
           onUpdateSlide={updateActiveSlide}
           onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
           onGenerateSlideVoice={handleGenerateSlideVoice}
+          onUploadSlideAudio={handleUploadSlideAudio}
+          onRecordedSlideAudio={handleRecordedSlideAudio}
+          onClearSlideVoice={handleClearSlideVoice}
         />
       </div>
 

@@ -361,8 +361,8 @@ app.post('/api/gemini/voiceover', async (req, res) => {
     res.status(400).json({ error: 'No dialogue text provided for voiceover.' });
     return;
   }
-  if (text.length > 2000) {
-    res.status(400).json({ error: 'Dialogue line is too long (maximum 2,000 characters).' });
+  if (text.length > 6000) {
+    res.status(400).json({ error: 'Dialogue text is too long (maximum 6,000 characters).' });
     return;
   }
 
@@ -372,7 +372,7 @@ app.post('/api/gemini/voiceover', async (req, res) => {
 
   const actingDirection =
     typeof req.body?.actingDirection === 'string' && req.body.actingDirection.trim()
-      ? req.body.actingDirection.trim().slice(0, 600)
+      ? req.body.actingDirection.trim().slice(0, 900)
       : "Speak in a lively, cheerful, expressive young woman's voice with natural emotion and energy.";
 
   const cacheKey = `${voicePreset}::${actingDirection}::${text}`;
